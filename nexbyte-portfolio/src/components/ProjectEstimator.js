@@ -21,41 +21,41 @@ import {
 import './ProjectEstimator.css';
 
 const PROJECT_TYPES = [
-  { id: 'webapp', title: 'Web App / SaaS', icon: FaGlobe, baseINR: 28000, baseUSD: 350, desc: 'Interactive dashboards, portals & web applications' },
-  { id: 'mobile', title: 'Mobile App', icon: FaMobileAlt, baseINR: 38000, baseUSD: 475, desc: 'Cross-platform iOS & Android apps via React Native' },
-  { id: 'ecommerce', title: 'E-Commerce Store', icon: FaShoppingCart, baseINR: 32000, baseUSD: 400, desc: 'Product catalogs, cart, checkout & payment gateways' },
-  { id: 'ai', title: 'AI Solution / Agent', icon: FaRobot, baseINR: 36000, baseUSD: 450, desc: 'LLM agents, automated workflows & AI copilot integration' },
-  { id: 'landing', title: 'Corporate Website', icon: FaLayerGroup, baseINR: 16000, baseUSD: 200, desc: 'High-converting portfolio & corporate branding website' }
+  { id: 'webapp', title: 'Web App / SaaS', icon: FaGlobe, baseINR: 8000, baseUSD: 95, desc: 'Interactive dashboards, portals & web applications' },
+  { id: 'mobile', title: 'Mobile App', icon: FaMobileAlt, baseINR: 12000, baseUSD: 145, desc: 'Cross-platform iOS & Android apps via React Native' },
+  { id: 'ecommerce', title: 'E-Commerce Store', icon: FaShoppingCart, baseINR: 9500, baseUSD: 115, desc: 'Product catalogs, cart, checkout & payment gateways' },
+  { id: 'ai', title: 'AI Solution / Agent', icon: FaRobot, baseINR: 11000, baseUSD: 130, desc: 'LLM agents, automated workflows & AI copilot integration' },
+  { id: 'landing', title: 'Corporate Website', icon: FaLayerGroup, baseINR: 4500, baseUSD: 55, desc: 'High-converting portfolio & corporate branding website' }
 ];
 
 const SCOPES = [
   { id: 'starter', label: '1–3 Screens (MVP)', mult: 1.0, days: '7–12 Days', desc: 'Core proof-of-concept or focused single-flow app' },
-  { id: 'growth', label: '4–8 Screens (Growth)', mult: 1.45, days: '14–22 Days', desc: 'Standard production platform with complete user journeys' },
-  { id: 'scale', label: '9–15 Screens (Scale)', mult: 2.1, days: '25–35 Days', desc: 'Multi-role portals, workflows & intricate state logic' },
-  { id: 'enterprise', label: '16+ Screens (Enterprise)', mult: 3.0, days: '40–60 Days', desc: 'Extensive multi-tenant SaaS or custom operational system' }
+  { id: 'growth', label: '4–8 Screens (Growth)', mult: 1.3, days: '14–22 Days', desc: 'Standard production platform with complete user journeys' },
+  { id: 'scale', label: '9–15 Screens (Scale)', mult: 1.65, days: '25–35 Days', desc: 'Multi-role portals, workflows & intricate state logic' },
+  { id: 'enterprise', label: '16+ Screens (Enterprise)', mult: 2.1, days: '40–60 Days', desc: 'Extensive multi-tenant SaaS or custom operational system' }
 ];
 
 const ADDONS = [
-  { id: 'auth', label: 'User Auth & Role Management', icon: FaShieldAlt, inr: 6000, usd: 75 },
-  { id: 'payments', label: 'Payment Gateway (Razorpay/Stripe)', icon: FaCreditCard, inr: 7500, usd: 95 },
-  { id: 'admin', label: 'Admin CMS & Analytics Dashboard', icon: FaChartLine, inr: 8500, usd: 105 },
-  { id: 'ai_tool', label: 'Custom AI Assistant / Gemini LLM', icon: FaRobot, inr: 12000, usd: 150 },
-  { id: 'chat', label: 'Real-Time Chat & WebSockets', icon: FaComments, inr: 8000, usd: 100 },
-  { id: 'seo', label: 'Technical SEO & Speed Optimization', icon: FaSearch, inr: 4500, usd: 60 },
-  { id: 'cloud', label: 'Cloud Architecture & CI/CD Pipeline', icon: FaCloudUploadAlt, inr: 6500, usd: 80 }
+  { id: 'auth', label: 'User Auth & Role Management', icon: FaShieldAlt, inr: 1500, usd: 18 },
+  { id: 'payments', label: 'Payment Gateway (Razorpay/Stripe)', icon: FaCreditCard, inr: 2000, usd: 25 },
+  { id: 'admin', label: 'Admin CMS & Analytics Dashboard', icon: FaChartLine, inr: 2500, usd: 30 },
+  { id: 'ai_tool', label: 'Custom AI Assistant / Gemini LLM', icon: FaRobot, inr: 3500, usd: 42 },
+  { id: 'chat', label: 'Real-Time Chat & WebSockets', icon: FaComments, inr: 2000, usd: 25 },
+  { id: 'seo', label: 'Technical SEO & Speed Optimization', icon: FaSearch, inr: 1000, usd: 12 },
+  { id: 'cloud', label: 'Cloud Architecture & CI/CD Pipeline', icon: FaCloudUploadAlt, inr: 1500, usd: 18 }
 ];
 
 const TIMELINES = [
   { id: 'standard', label: 'Standard (3–5 Weeks)', mult: 1.0, badge: 'Recommended' },
-  { id: 'express', label: 'Express Rush (1–2 Weeks)', mult: 1.25, badge: '+25% Priority' },
-  { id: 'relaxed', label: 'Phased / Flexible (6+ Weeks)', mult: 0.92, badge: '8% Value Saving' }
+  { id: 'express', label: 'Express Rush (1–2 Weeks)', mult: 1.15, badge: '+15% Priority' },
+  { id: 'relaxed', label: 'Phased / Flexible (6+ Weeks)', mult: 0.9, badge: '10% Value Saving' }
 ];
 
 export default function ProjectEstimator() {
   const navigate = useNavigate();
   const [selectedType, setSelectedType] = useState('webapp');
-  const [selectedScope, setSelectedScope] = useState('growth');
-  const [selectedAddons, setSelectedAddons] = useState(['auth', 'admin']);
+  const [selectedScope, setSelectedScope] = useState('starter');
+  const [selectedAddons, setSelectedAddons] = useState(['auth']);
   const [selectedTimeline, setSelectedTimeline] = useState('standard');
 
   // Contact form state for direct email proposal submission
@@ -147,7 +147,7 @@ export default function ProjectEstimator() {
       landing: 'High-Performance Business Website',
     };
 
-    const avgBudget = Math.round(((estimate.minINRNum || 0) + (estimate.maxINRNum || 0)) / 2) || 25000;
+    const avgBudget = Math.round(((estimate.minINRNum || 0) + (estimate.maxINRNum || 0)) / 2) || 8000;
     const summary = `Project Type: ${estimate.typeTitle}\nScope: ${estimate.scopeLabel}\nFeatures: ${addonNames || 'Standard Setup'}\nTimeline: ${estimate.timelineLabel}\nEstimated Budget: ₹${estimate.minINR} - ₹${estimate.maxINR}`;
 
     navigate('/signup', {
