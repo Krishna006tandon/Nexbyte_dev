@@ -66,7 +66,6 @@ const InternPanel = () => {
   const [onboardingExperience, setOnboardingExperience] = useState('Fresher');
   const [onboardingSkills, setOnboardingSkills] = useState('');
   const [onboardingCoverLetter, setOnboardingCoverLetter] = useState('');
-  const [onboardingPromoCode, setOnboardingPromoCode] = useState('');
   const [onboardingSubmitting, setOnboardingSubmitting] = useState(false);
   const [settings, setSettings] = useState({
     emailNotifications: true,
@@ -914,9 +913,6 @@ const InternPanel = () => {
       formData.append('experience', onboardingExperience);
       formData.append('skills', onboardingSkills);
       formData.append('coverLetter', onboardingCoverLetter);
-      if (onboardingPromoCode.trim()) {
-        formData.append('promoCode', onboardingPromoCode.trim().toUpperCase());
-      }
 
       const res = await fetch('/api/internship/onboarding-request', {
         method: 'POST',
@@ -970,8 +966,8 @@ const InternPanel = () => {
                   <strong>{profile.internPackageTitle || 'Selected Package'}</strong>
                 </div>
                 <div className="pending-summary-item">
-                  <span>Package Fee</span>
-                  <strong>₹{profile.internFeeAmountInINR ?? 600} INR</strong>
+                  <span>Request Status</span>
+                  <strong>Pending Admin Review</strong>
                 </div>
                 <div className="pending-summary-item">
                   <span>Uploaded CV / Resume</span>
@@ -1054,7 +1050,6 @@ const InternPanel = () => {
                     >
                       <div className="package-card-top">
                         <span className="package-badge">{pkg.badge}</span>
-                        <span className="package-price">₹{pkg.feeINR}</span>
                       </div>
                       <h3>{pkg.title}</h3>
                       <div className="package-duration">{pkg.durationLabel}</div>
@@ -1114,26 +1109,15 @@ const InternPanel = () => {
                 </div>
               </div>
 
-              <div className="onboarding-details-grid" style={{ marginTop: '12px' }}>
-                <div className="form-group">
-                  <label>Skills & Track</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. React, Node.js, Python, UI/UX"
-                    value={onboardingSkills}
-                    onChange={(e) => setOnboardingSkills(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label>Promo / Scholarship Code (Optional)</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. NEXBYTE50 or NEXBYTEFREE"
-                    value={onboardingPromoCode}
-                    onChange={(e) => setOnboardingPromoCode(e.target.value)}
-                  />
-                </div>
+              <div className="form-group" style={{ marginTop: '12px' }}>
+                <label>Skills & Track</label>
+                <input
+                  type="text"
+                  placeholder="e.g. React, Node.js, Python, UI/UX"
+                  value={onboardingSkills}
+                  onChange={(e) => setOnboardingSkills(e.target.value)}
+                  required
+                />
               </div>
 
               <div className="form-group" style={{ marginTop: '12px' }}>
@@ -1148,7 +1132,7 @@ const InternPanel = () => {
 
               <div className="onboarding-submit-row">
                 <div className="selected-pkg-summary">
-                  Selected: <strong>{selectedPkg.title} ({selectedPkg.durationLabel})</strong> • Fee: <strong>₹{selectedPkg.feeINR} INR</strong>
+                  Selected: <strong>{selectedPkg.title} ({selectedPkg.durationLabel})</strong>
                 </div>
                 <button
                   type="submit"
