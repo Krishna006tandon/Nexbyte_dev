@@ -1,6 +1,7 @@
 import React from 'react';
 import { Outlet } from 'react-router-dom';
 import HomeSidebar from './HomeSidebar';
+import AiCopilot from './AiCopilot';
 import './MainLayout.css';
 
 const MainLayout = () => {
@@ -10,6 +11,7 @@ const MainLayout = () => {
       <div className="layout-content">
         <Outlet />
       </div>
+      <AiCopilot />
     </div>
   );
 };

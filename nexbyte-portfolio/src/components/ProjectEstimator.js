@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   FaGlobe,
   FaMobileAlt,
@@ -53,10 +53,22 @@ const TIMELINES = [
 
 export default function ProjectEstimator() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [selectedType, setSelectedType] = useState('webapp');
   const [selectedScope, setSelectedScope] = useState('starter');
   const [selectedAddons, setSelectedAddons] = useState(['auth']);
   const [selectedTimeline, setSelectedTimeline] = useState('standard');
+
+  useEffect(() => {
+    const preselect = location.state?.preselectType;
+    if (preselect && PROJECT_TYPES.some((t) => t.id === preselect)) {
+      setSelectedType(preselect);
+      const el = document.getElementById('quote-calculator');
+      if (el) {
+        setTimeout(() => el.scrollIntoView({ behavior: 'smooth' }), 120);
+      }
+    }
+  }, [location.state]);
 
   // Contact form state for direct email proposal submission
   const [showEmailModal, setShowEmailModal] = useState(false);

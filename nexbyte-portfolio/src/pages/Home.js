@@ -23,9 +23,29 @@ export const metadata = {
     "NexByte Core engineers scalable web apps, mobile solutions, and custom AI systems. Instant project cost estimator, transparent pricing, and rapid delivery.",
 };
 
+const HOME_FAQS = [
+  {
+    q: 'Do I get 100% ownership of the source code?',
+    a: 'Yes. Every project includes full Git repository access, documentation, and 100% intellectual property ownership with zero vendor lock-in.',
+  },
+  {
+    q: 'How fast can you launch an MVP?',
+    a: 'Focused MVPs (1–3 core screens) typically ship in 7–12 days, while full production platforms take 2–5 weeks with milestone-based previews.',
+  },
+  {
+    q: 'How does milestone billing work?',
+    a: 'You track project progress live inside your Client Panel, approve milestones with feedback, and pay transparent milestone invoices via Razorpay.',
+  },
+  {
+    q: 'How do I join the NexByte Internship Program?',
+    a: 'Create an Intern account on the Sign Up page, choose your preferred 1–3 month track package, upload your PDF resume, and submit your onboarding request for review.',
+  },
+];
+
 const Home = () => {
   const navigate = useNavigate();
   const [verifyId, setVerifyId] = useState('');
+  const [openFaqIndex, setOpenFaqIndex] = useState(0);
 
   const handleVerifySubmit = (e) => {
     e.preventDefault();
@@ -233,6 +253,69 @@ const Home = () => {
             <Link to="/signup" className="btn btn-internship">
               Create Intern Account <FaArrowRight />
             </Link>
+          </div>
+        </section>
+
+        {/* Client Testimonials Section */}
+        <section className="testimonials-section">
+          <div className="section-head text-center">
+            <span className="badge-tag">Client Reviews</span>
+            <h2 className="section-title">Trusted by Startup Founders & Teams</h2>
+          </div>
+          <div className="testimonials-grid">
+            <Card className="testimonial-card">
+              <p className="testimonial-quote">
+                "NexByte delivered our SaaS MVP ahead of schedule with clean React architecture and full source code ownership."
+              </p>
+              <div className="testimonial-author">
+                <strong>Aarav Mehta</strong>
+                <span>Founder, FinTrack Labs</span>
+              </div>
+            </Card>
+            <Card className="testimonial-card">
+              <p className="testimonial-quote">
+                "Their client portal made milestone tracking and billing effortless. The AI workflow automation cut our manual ops by 60%."
+              </p>
+              <div className="testimonial-author">
+                <strong>Neha Kulkarni</strong>
+                <span>Operations Lead, RetailPulse</span>
+              </div>
+            </Card>
+            <Card className="testimonial-card">
+              <p className="testimonial-quote">
+                "Transparent pricing, fast communication, and rock-solid deployment on Vercel and MongoDB. Highly recommended!"
+              </p>
+              <div className="testimonial-author">
+                <strong>Rohan Verma</strong>
+                <span>Co-Founder, EduSpark</span>
+              </div>
+            </Card>
+          </div>
+        </section>
+
+        {/* Interactive FAQ Accordion */}
+        <section className="home-faq-section">
+          <div className="section-head text-center">
+            <span className="badge-tag">FAQ</span>
+            <h2 className="section-title">Frequently Asked Questions</h2>
+          </div>
+          <div className="home-faq-list">
+            {HOME_FAQS.map((item, idx) => {
+              const isOpen = openFaqIndex === idx;
+              return (
+                <div key={idx} className={`home-faq-item ${isOpen ? 'open' : ''}`}>
+                  <button
+                    type="button"
+                    className="home-faq-question"
+                    onClick={() => setOpenFaqIndex(isOpen ? -1 : idx)}
+                  >
+                    <span>{item.q}</span>
+                    <span>{isOpen ? '−' : '+'}</span>
+                  </button>
+                  {isOpen && <p className="home-faq-answer">{item.a}</p>}
+                </div>
+              );
+            })}
           </div>
         </section>
 

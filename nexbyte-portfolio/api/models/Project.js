@@ -55,6 +55,16 @@ const ProjectSchema = new mongoose.Schema({
   srsDocument: {
     type: String,
   },
+  deliverables: {
+    stagingUrl: { type: String, default: '' },
+    figmaUrl: { type: String, default: '' },
+    repoUrl: { type: String, default: '' }
+  },
+  clientApproval: {
+    status: { type: String, enum: ['pending', 'approved', 'changes_requested'], default: 'pending' },
+    comment: { type: String, default: '' },
+    updatedAt: { type: Date }
+  },
   createdAt: {
     type: Date,
     default: Date.now

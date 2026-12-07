@@ -79,6 +79,7 @@ const Navbar = () => {
           <NavLink className="nav-link" to="/" end onClick={closeNav}>Home</NavLink>
           <NavLink className="nav-link" to="/about" onClick={closeNav}>About</NavLink>
           <NavLink className="nav-link" to="/services" onClick={closeNav}>Services</NavLink>
+          <NavLink className="nav-link" to="/blog" onClick={closeNav}>Blog</NavLink>
           <NavLink className="nav-link" to="/contact" onClick={closeNav}>Contact</NavLink>
           {isAdmin && <NavLink className="nav-link" to="/admin" onClick={closeNav}>Admin</NavLink>}
           {isClient && <NavLink className="nav-link" to="/client-panel" onClick={closeNav}>Client Panel</NavLink>}

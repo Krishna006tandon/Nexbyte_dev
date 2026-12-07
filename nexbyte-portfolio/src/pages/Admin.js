@@ -16,6 +16,19 @@ import EmailAutomation from './EmailAutomation';
 import RoleManagement from './RoleManagement';
 import Modal from '../components/Modal';
 import CertificateAdminPanel from '../components/CertificateAdminPanel';
+import {
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  ArcElement,
+  Title as ChartTitle,
+  Tooltip as ChartTooltip,
+  Legend as ChartLegend,
+} from 'chart.js';
+import { Bar, Doughnut } from 'react-chartjs-2';
+
+ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, ChartTitle, ChartTooltip, ChartLegend);
 
 const Admin = () => {
   const [contacts, setContacts] = useState([]);
@@ -83,6 +96,44 @@ const Admin = () => {
   const [leadTypeFilter, setLeadTypeFilter] = useState('all');
   const [leadStatusFilter, setLeadStatusFilter] = useState('all');
   const [leadUpdatingId, setLeadUpdatingId] = useState(null);
+  const [adminOverview, setAdminOverview] = useState(null);
+  const [deliverablesModal, setDeliverablesModal] = useState({
+    open: false,
+    projectId: '',
+    projectName: '',
+    stagingUrl: '',
+    figmaUrl: '',
+    repoUrl: '',
+  });
+  const [adminTickets, setAdminTickets] = useState([]);
+  const [adminTicketReplies, setAdminTicketReplies] = useState({});
+  const [adminBlogs, setAdminBlogs] = useState([]);
+  const [blogForm, setBlogForm] = useState({
+    title: '',
+    category: 'Engineering',
+    excerpt: '',
+    content: '',
+    tags: '',
+    readTime: '4 min read',
+  });
+
+  const exportToCsv = (filename, headers, rows) => {
+    const escapeCell = (val) => {
+      const s = String(val ?? '').replace(/"/g, '""');
+      return `"${s}"`;
+    };
+    const csvLines = [headers.map(escapeCell).join(',')];
+    for (const row of rows) {
+      csvLines.push(row.map(escapeCell).join(','));
+    }
+    const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   const [microProjects, setMicroProjects] = useState([]);
   const [microProjectForm, setMicroProjectForm] = useState({ title: '', details: '', assignedInternIds: [] });
   const [microProjectLoading, setMicroProjectLoading] = useState(false);
@@ -517,6 +568,14 @@ const Admin = () => {
           } else {
             console.error(data.message);
           }
+        } else if (['/admin', '/admin/'].includes(location.pathname)) {
+          const res = await fetch('/api/admin/overview', { headers });
+          const data = await res.json();
+          if (res.ok) {
+            setAdminOverview(data);
+          } else {
+            console.error(data.message);
+          }
         } else if (location.pathname === '/admin/leads') {
           const res = await fetch('/api/admin/leads', { headers });
           const data = await res.json();
@@ -524,6 +583,18 @@ const Admin = () => {
             setLeads(Array.isArray(data) ? data : []);
           } else {
             console.error(data.message);
+          }
+        } else if (location.pathname === '/admin/tickets') {
+          const res = await fetch('/api/admin/tickets', { headers });
+          const data = await res.json();
+          if (res.ok) {
+            setAdminTickets(Array.isArray(data) ? data : []);
+          }
+        } else if (location.pathname === '/admin/blogs') {
+          const res = await fetch('/api/admin/blogs', { headers });
+          const data = await res.json();
+          if (res.ok) {
+            setAdminBlogs(Array.isArray(data) ? data : []);
           }
         } else if (location.pathname === '/admin/messages') {
           const res = await fetch('/api/messages', { headers });
@@ -2117,6 +2188,19 @@ const Admin = () => {
                   <option value="converted">Converted</option>
                   <option value="closed">Closed</option>
                 </select>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    exportToCsv(
+                      'nexbyte_leads.csv',
+                      ['Name', 'Email', 'Mobile', 'Type', 'Status', 'Date', 'Message'],
+                      leads.map((l) => [l.name, l.email, l.mobile, l.leadType || 'inquiry', l.leadStatus || 'new', new Date(l.date).toISOString(), l.message])
+                    )
+                  }
+                >
+                  Export CSV
+                </button>
               </div>
               <table>
                 <thead>
@@ -2173,6 +2257,160 @@ const Admin = () => {
                         </td>
                       </tr>
                     ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {location.pathname === '/admin/tickets' && (
+            <div>
+              <h2>Client Support Tickets</h2>
+              <div style={{ display: 'grid', gap: '16px', marginTop: '14px' }}>
+                {adminTickets.length > 0 ? adminTickets.map((t) => (
+                  <div key={t._id} style={{ padding: '16px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                      <div>
+                        <h3 style={{ margin: 0 }}>{t.subject}</h3>
+                        <small style={{ color: '#94a3b8' }}>
+                          {t.client?.clientName || 'Client'} ({t.client?.email}) • {t.category} • Priority: {t.priority}
+                        </small>
+                      </div>
+                      <select
+                        value={t.status}
+                        onChange={async (e) => {
+                          const nextStatus = e.target.value;
+                          const token = localStorage.getItem('token');
+                          const res = await fetch(`/api/admin/tickets/${t._id}/status`, {
+                            method: 'PATCH',
+                            headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ status: nextStatus }),
+                          });
+                          if (res.ok) {
+                            const updated = await res.json();
+                            setAdminTickets((prev) => prev.map((x) => (x._id === t._id ? updated : x)));
+                          }
+                        }}
+                      >
+                        <option value="open">Open</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="resolved">Resolved</option>
+                      </select>
+                    </div>
+                    <div style={{ marginTop: '12px', display: 'grid', gap: '8px', maxHeight: '220px', overflowY: 'auto' }}>
+                      {(t.messages || []).map((m, idx) => (
+                        <div key={idx} style={{ padding: '8px 12px', borderRadius: '8px', background: m.senderRole === 'admin' ? 'rgba(56, 189, 248, 0.14)' : '#0f172a', border: '1px solid #334155' }}>
+                          <small style={{ color: '#94a3b8' }}>
+                            <strong>{m.senderRole === 'admin' ? 'Admin' : m.senderName || 'Client'}</strong> • {new Date(m.createdAt).toLocaleString()}
+                          </small>
+                          <p style={{ margin: '4px 0 0' }}>{m.text}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+                      <input
+                        type="text"
+                        placeholder="Write reply to client..."
+                        value={adminTicketReplies[t._id] || ''}
+                        onChange={(e) => setAdminTicketReplies((prev) => ({ ...prev, [t._id]: e.target.value }))}
+                        style={{ flex: 1 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={async () => {
+                          const text = (adminTicketReplies[t._id] || '').trim();
+                          if (!text) return;
+                          const token = localStorage.getItem('token');
+                          const res = await fetch(`/api/client/tickets/${t._id}/reply`, {
+                            method: 'POST',
+                            headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ text }),
+                          });
+                          if (res.ok) {
+                            const updated = await res.json();
+                            setAdminTickets((prev) => prev.map((x) => (x._id === t._id ? updated : x)));
+                            setAdminTicketReplies((prev) => ({ ...prev, [t._id]: '' }));
+                          }
+                        }}
+                      >
+                        Send Reply
+                      </button>
+                    </div>
+                  </div>
+                )) : <p>No support tickets yet.</p>}
+              </div>
+            </div>
+          )}
+
+          {location.pathname === '/admin/blogs' && (
+            <div>
+              <h2>Engineering Blog Publisher</h2>
+              <div className="form-container">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const token = localStorage.getItem('token');
+                    const res = await fetch('/api/admin/blogs', {
+                      method: 'POST',
+                      headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+                      body: JSON.stringify(blogForm),
+                    });
+                    const created = await res.json();
+                    if (res.ok) {
+                      setAdminBlogs((prev) => [created, ...prev]);
+                      setBlogForm({ title: '', category: 'Engineering', excerpt: '', content: '', tags: '', readTime: '4 min read' });
+                      setSuccessMessage('Blog post published!');
+                    } else {
+                      setErrorMessage(created.message || 'Failed to publish post');
+                    }
+                  }}
+                >
+                  <h3>Publish New Article</h3>
+                  <input type="text" placeholder="Article Title" value={blogForm.title} onChange={(e) => setBlogForm({ ...blogForm, title: e.target.value })} required />
+                  <input type="text" placeholder="Category (e.g., Architecture, AI Engineering)" value={blogForm.category} onChange={(e) => setBlogForm({ ...blogForm, category: e.target.value })} />
+                  <input type="text" placeholder="Tags (comma-separated, e.g., React, Node.js)" value={blogForm.tags} onChange={(e) => setBlogForm({ ...blogForm, tags: e.target.value })} />
+                  <input type="text" placeholder="Read Time (e.g., 4 min read)" value={blogForm.readTime} onChange={(e) => setBlogForm({ ...blogForm, readTime: e.target.value })} />
+                  <textarea rows="2" placeholder="Short Excerpt" value={blogForm.excerpt} onChange={(e) => setBlogForm({ ...blogForm, excerpt: e.target.value })} required />
+                  <textarea rows="6" placeholder="Full Article Content" value={blogForm.content} onChange={(e) => setBlogForm({ ...blogForm, content: e.target.value })} required />
+                  <button type="submit" className="btn btn-primary">Publish Article</button>
+                </form>
+              </div>
+              <h3>Published Articles ({adminBlogs.length})</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Title</th>
+                    <th>Category</th>
+                    <th>Date</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {adminBlogs.map((b) => (
+                    <tr key={b._id}>
+                      <td>{b.title}</td>
+                      <td>{b.category}</td>
+                      <td>{new Date(b.createdAt).toLocaleDateString()}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          onClick={async () => {
+                            const token = localStorage.getItem('token');
+                            const res = await fetch(`/api/admin/blogs/${b._id}`, {
+                              method: 'DELETE',
+                              headers: { 'x-auth-token': token },
+                            });
+                            if (res.ok) {
+                              setAdminBlogs((prev) => prev.filter((x) => x._id !== b._id));
+                            }
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -2292,7 +2530,31 @@ const Admin = () => {
                 </form>
               </div>
 
-              <h3>All Members</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <h3 style={{ margin: 0 }}>All Members</h3>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    exportToCsv(
+                      'nexbyte_members.csv',
+                      ['Email', 'Role', 'InternType', 'Onboarding', 'Package', 'FeeINR', 'FeeStatus', 'StreakDays'],
+                      members.map((m) => [
+                        m.email,
+                        m.role,
+                        m.internType || '',
+                        m.internOnboardingStatus || '',
+                        m.internPackageTitle || '',
+                        m.internFeeAmountInINR ?? '',
+                        m.internFeeStatus || '',
+                        m.internCurrentStreak || 0,
+                      ])
+                    )
+                  }
+                >
+                  Export CSV
+                </button>
+              </div>
               <div className="iow-admin-card">
                 <div className="iow-admin-title">Intern of the Week</div>
                 <div className="iow-admin-row">
@@ -2332,7 +2594,16 @@ const Admin = () => {
                     <tr key={member._id}>
                       <td>{member.email}</td>
                       <td>{member.role}</td>
-                      <td>{member.role === 'intern' ? (member.internType === 'free' ? 'Free' : 'Stipend') : 'N/A'}</td>
+                      <td>
+                        {member.role === 'intern' ? (
+                          <>
+                            {member.internType === 'free' ? 'Free' : 'Stipend'}
+                            <div style={{ fontSize: '0.78rem', color: '#fbbf24' }}>
+                              🔥 {member.internCurrentStreak || 0}d streak
+                            </div>
+                          </>
+                        ) : 'N/A'}
+                      </td>
                       <td>{member.role === 'intern' ? formatDate(member.internshipStartDate) : 'N/A'}</td>
                       <td>{member.role === 'intern' ? formatDate(member.internshipEndDate) : 'N/A'}</td>
                       <td>{formatDate(member.acceptanceDate)}</td>
@@ -2490,7 +2761,22 @@ const Admin = () => {
                 </form>
               </div>
 
-              <h3>All Clients</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <h3 style={{ margin: 0 }}>All Clients</h3>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    exportToCsv(
+                      'nexbyte_clients.csv',
+                      ['ClientName', 'ContactPerson', 'Email', 'Phone', 'ProjectName', 'Milestone', 'TotalBudget'],
+                      clients.map((c) => [c.clientName, c.contactPerson, c.email, c.phone || '', c.projectName || '', c.milestone || '', c.totalBudget || 0])
+                    )
+                  }
+                >
+                  Export CSV
+                </button>
+              </div>
               <table>
                 <thead>
                   <tr>
@@ -2625,8 +2911,30 @@ const Admin = () => {
                             <a href={project.srsDocument} target="_blank" rel="noreferrer">View SRS</a>
                           </div>
                         )}
+                        {project.clientApproval?.status && project.clientApproval.status !== 'pending' && (
+                          <div style={{ marginTop: '5px', fontSize: '0.8rem', color: project.clientApproval.status === 'approved' ? '#34d399' : '#f87171' }}>
+                            Client: {project.clientApproval.status}
+                            {project.clientApproval.comment ? ` — "${project.clientApproval.comment}"` : ''}
+                          </div>
+                        )}
                       </td>
                       <td>
+                        <button
+                          onClick={() =>
+                            setDeliverablesModal({
+                              open: true,
+                              projectId: project._id,
+                              projectName: project.projectName,
+                              stagingUrl: project.deliverables?.stagingUrl || '',
+                              figmaUrl: project.deliverables?.figmaUrl || '',
+                              repoUrl: project.deliverables?.repoUrl || '',
+                            })
+                          }
+                          className="btn btn-secondary"
+                          style={{ marginRight: '5px' }}
+                        >
+                          Deliverables
+                        </button>
                         <button onClick={() => handleEditProjectClick(project)} className="btn btn-warning" style={{ marginRight: '5px' }}>Edit</button>
                         <button onClick={() => handleDeleteProject(project._id)} className="btn btn-danger">Delete</button>
                       </td>
@@ -2683,7 +2991,22 @@ const Admin = () => {
                   </form>
                 </div>
 
-                <h3>All Bills by Client</h3>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <h3 style={{ margin: 0 }}>All Bills by Client</h3>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() =>
+                      exportToCsv(
+                        'nexbyte_bills.csv',
+                        ['BillID', 'Client', 'Amount', 'PaidAmount', 'Status', 'DueDate', 'Description'],
+                        bills.map((b) => [b._id, b.client?.clientName || '', b.amount, b.paidAmount || 0, b.status, b.dueDate ? new Date(b.dueDate).toISOString().split('T')[0] : '', b.description || ''])
+                      )
+                    }
+                  >
+                    Export CSV
+                  </button>
+                </div>
                 {Object.values(billsByClient).map(client => {
                   const totalBilled = client.bills.reduce((sum, bill) => sum + bill.amount, 0);
 
@@ -3597,7 +3920,152 @@ const Admin = () => {
           )}
 
           {['/admin', '/admin/'].includes(location.pathname) && (
-            <p>Welcome to the admin dashboard!</p>
+            <div className="admin-command-center" style={{ display: 'grid', gap: '24px', marginTop: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px' }}>
+                <div className="stat-card" style={{ padding: '16px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155' }}>
+                  <h4 style={{ margin: 0, color: '#94a3b8', fontSize: '0.85rem' }}>Total Revenue</h4>
+                  <p style={{ margin: '8px 0 0', fontSize: '1.6rem', fontWeight: 700, color: '#34d399' }}>
+                    ₹{(adminOverview?.counts?.totalRevenue || 0).toLocaleString()}
+                  </p>
+                  <small style={{ color: '#94a3b8' }}>Pending: ₹{(adminOverview?.counts?.pendingRevenue || 0).toLocaleString()}</small>
+                </div>
+                <div className="stat-card" style={{ padding: '16px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155' }}>
+                  <h4 style={{ margin: 0, color: '#94a3b8', fontSize: '0.85rem' }}>Active Projects</h4>
+                  <p style={{ margin: '8px 0 0', fontSize: '1.6rem', fontWeight: 700, color: '#38bdf8' }}>
+                    {adminOverview?.counts?.activeProjects ?? 0}
+                  </p>
+                  <small style={{ color: '#94a3b8' }}>Clients: {adminOverview?.counts?.totalClients ?? 0}</small>
+                </div>
+                <div className="stat-card" style={{ padding: '16px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155' }}>
+                  <h4 style={{ margin: 0, color: '#94a3b8', fontSize: '0.85rem' }}>Pending Intern Requests</h4>
+                  <p style={{ margin: '8px 0 0', fontSize: '1.6rem', fontWeight: 700, color: '#fbbf24' }}>
+                    {adminOverview?.counts?.pendingInternOnboardingCount ?? 0}
+                  </p>
+                  <small style={{ color: '#94a3b8' }}>Total Interns: {adminOverview?.counts?.totalInterns ?? 0}</small>
+                </div>
+                <div className="stat-card" style={{ padding: '16px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155' }}>
+                  <h4 style={{ margin: 0, color: '#94a3b8', fontSize: '0.85rem' }}>Open Leads CRM</h4>
+                  <p style={{ margin: '8px 0 0', fontSize: '1.6rem', fontWeight: 700, color: '#a78bfa' }}>
+                    {adminOverview?.counts?.openLeadsCount ?? 0}
+                  </p>
+                  <small style={{ color: '#94a3b8' }}>Total Leads: {adminOverview?.counts?.totalLeadsCount ?? 0}</small>
+                </div>
+                <div className="stat-card" style={{ padding: '16px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155' }}>
+                  <h4 style={{ margin: 0, color: '#94a3b8', fontSize: '0.85rem' }}>Tasks Completed</h4>
+                  <p style={{ margin: '8px 0 0', fontSize: '1.6rem', fontWeight: 700, color: '#60a5fa' }}>
+                    {adminOverview?.counts?.completedTasks ?? 0} / {adminOverview?.counts?.totalTasks ?? 0}
+                  </p>
+                  <small style={{ color: '#94a3b8' }}>In Progress: {adminOverview?.counts?.inProgressTasks ?? 0}</small>
+                </div>
+                <div className="stat-card" style={{ padding: '16px', borderRadius: '10px', background: '#1e293b', border: '1px solid #334155' }}>
+                  <h4 style={{ margin: 0, color: '#94a3b8', fontSize: '0.85rem' }}>Overdue Bills</h4>
+                  <p style={{ margin: '8px 0 0', fontSize: '1.6rem', fontWeight: 700, color: '#f87171' }}>
+                    {adminOverview?.counts?.overdueBills ?? 0}
+                  </p>
+                  <small style={{ color: '#94a3b8' }}>Needs follow-up</small>
+                </div>
+              </div>
+
+              {adminOverview && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px' }}>
+                  <div style={{ padding: '18px', borderRadius: '12px', background: '#1e293b', border: '1px solid #334155' }}>
+                    <h3 style={{ marginTop: 0, fontSize: '1rem' }}>Leads & Conversion Funnel</h3>
+                    <Bar
+                      data={{
+                        labels: ['Inquiries', 'Call Bookings', 'Quote Requests', 'Converted'],
+                        datasets: [
+                          {
+                            label: 'Leads',
+                            data: [
+                              adminOverview.leadsBreakdown?.inquiry || 0,
+                              adminOverview.leadsBreakdown?.call_booking || 0,
+                              adminOverview.leadsBreakdown?.quote_request || 0,
+                              adminOverview.leadsBreakdown?.converted || 0,
+                            ],
+                            backgroundColor: ['#38bdf8', '#a78bfa', '#fbbf24', '#34d399'],
+                          },
+                        ],
+                      }}
+                      options={{
+                        responsive: true,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                          x: { ticks: { color: '#cbd5e1' } },
+                          y: { beginAtZero: true, ticks: { color: '#cbd5e1', precision: 0 } },
+                        },
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ padding: '18px', borderRadius: '12px', background: '#1e293b', border: '1px solid #334155', maxHeight: '360px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                    <h3 style={{ marginTop: 0, fontSize: '1rem', alignSelf: 'flex-start' }}>Task Execution Overview</h3>
+                    <div style={{ width: '240px', height: '240px' }}>
+                      <Doughnut
+                        data={{
+                          labels: ['Completed', 'In Progress', 'Pending'],
+                          datasets: [
+                            {
+                              data: [
+                                adminOverview.counts?.completedTasks || 0,
+                                adminOverview.counts?.inProgressTasks || 0,
+                                adminOverview.counts?.pendingTasks || 0,
+                              ],
+                              backgroundColor: ['#34d399', '#38bdf8', '#fbbf24'],
+                              borderWidth: 0,
+                            },
+                          ],
+                        }}
+                        options={{
+                          plugins: {
+                            legend: { position: 'bottom', labels: { color: '#cbd5e1' } },
+                          },
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px' }}>
+                <div style={{ padding: '18px', borderRadius: '12px', background: '#1e293b', border: '1px solid #334155' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <h3 style={{ margin: 0, fontSize: '1rem' }}>Pending Intern Requests</h3>
+                    <button className="btn btn-primary" onClick={() => navigate('/admin/members')}>Open Members</button>
+                  </div>
+                  {adminOverview?.recentPendingInterns?.length > 0 ? (
+                    adminOverview.recentPendingInterns.map((intern) => (
+                      <div key={intern._id} style={{ padding: '8px 0', borderBottom: '1px solid #334155', fontSize: '0.9rem' }}>
+                        <strong>{intern.name || intern.email}</strong>
+                        <div style={{ color: '#94a3b8', fontSize: '0.82rem' }}>
+                          {intern.internPackageTitle || 'Package'} • AI Match: {intern.aiMatchScore ?? '—'}%
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p style={{ color: '#94a3b8', margin: 0 }}>No pending intern requests.</p>
+                  )}
+                </div>
+
+                <div style={{ padding: '18px', borderRadius: '12px', background: '#1e293b', border: '1px solid #334155' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <h3 style={{ margin: 0, fontSize: '1rem' }}>Recent Open Leads</h3>
+                    <button className="btn btn-primary" onClick={() => navigate('/admin/leads')}>Open Leads CRM</button>
+                  </div>
+                  {adminOverview?.recentOpenLeads?.length > 0 ? (
+                    adminOverview.recentOpenLeads.map((lead) => (
+                      <div key={lead._id} style={{ padding: '8px 0', borderBottom: '1px solid #334155', fontSize: '0.9rem' }}>
+                        <strong>{lead.name}</strong> ({lead.leadType || 'inquiry'})
+                        <div style={{ color: '#94a3b8', fontSize: '0.82rem' }}>
+                          {lead.email} • Status: {lead.leadStatus || 'new'}
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p style={{ color: '#94a3b8', margin: 0 }}>No open leads right now.</p>
+                  )}
+                </div>
+              </div>
+            </div>
           )}
         </div>
 
@@ -3769,6 +4237,74 @@ const Admin = () => {
                     : onboardingModal.status === 'approved'
                     ? 'Confirm Approval'
                     : 'Confirm Rejection'}
+                </button>
+              </div>
+            </div>
+          </Modal>
+        )}
+
+        {deliverablesModal.open && (
+          <Modal
+            isOpen={deliverablesModal.open}
+            onClose={() => setDeliverablesModal({ open: false, projectId: '', projectName: '', stagingUrl: '', figmaUrl: '', repoUrl: '' })}
+            title={`Project Deliverables — ${deliverablesModal.projectName}`}
+          >
+            <div style={{ display: 'grid', gap: '12px' }}>
+              <input
+                type="url"
+                placeholder="Staging URL (https://...)"
+                value={deliverablesModal.stagingUrl}
+                onChange={(e) => setDeliverablesModal((prev) => ({ ...prev, stagingUrl: e.target.value }))}
+              />
+              <input
+                type="url"
+                placeholder="Figma Design URL (https://...)"
+                value={deliverablesModal.figmaUrl}
+                onChange={(e) => setDeliverablesModal((prev) => ({ ...prev, figmaUrl: e.target.value }))}
+              />
+              <input
+                type="url"
+                placeholder="GitHub Repo URL (https://...)"
+                value={deliverablesModal.repoUrl}
+                onChange={(e) => setDeliverablesModal((prev) => ({ ...prev, repoUrl: e.target.value }))}
+              />
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setDeliverablesModal({ open: false, projectId: '', projectName: '', stagingUrl: '', figmaUrl: '', repoUrl: '' })}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    try {
+                      const token = localStorage.getItem('token');
+                      const res = await fetch(`/api/projects/${deliverablesModal.projectId}/deliverables`, {
+                        method: 'PUT',
+                        headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          stagingUrl: deliverablesModal.stagingUrl,
+                          figmaUrl: deliverablesModal.figmaUrl,
+                          repoUrl: deliverablesModal.repoUrl,
+                        }),
+                      });
+                      const updated = await res.json();
+                      if (res.ok) {
+                        setProjects((prev) => prev.map((p) => (p._id === updated._id ? updated : p)));
+                        setDeliverablesModal({ open: false, projectId: '', projectName: '', stagingUrl: '', figmaUrl: '', repoUrl: '' });
+                        setSuccessMessage('Deliverables updated!');
+                      } else {
+                        setErrorMessage(updated.message || 'Failed to update deliverables');
+                      }
+                    } catch (err) {
+                      setErrorMessage('Failed to update deliverables');
+                    }
+                  }}
+                >
+                  Save Deliverables
                 </button>
               </div>
             </div>

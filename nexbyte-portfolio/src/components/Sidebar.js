@@ -18,6 +18,8 @@ const Sidebar = () => {
     { to: "/admin/messages", text: "Client Messages" },
     { to: "/admin/contacts", text: "Contact Messages" },
     { to: "/admin/leads", text: "Leads CRM" },
+    { to: "/admin/tickets", text: "Support Tickets" },
+    { to: "/admin/blogs", text: "Blog Posts" },
     { to: "/admin/members", text: "Members" },
     { to: "/admin/microprojects", text: "Microprojects" },
     { to: "/admin/reports", text: "User Reports" },

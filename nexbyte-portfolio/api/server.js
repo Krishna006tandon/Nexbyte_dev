@@ -37,6 +37,8 @@ const AutomationState = require('./models/AutomationState');
 const PresentationTopic = require('./models/PresentationTopic');
 const InternOfWeek = require('./models/InternOfWeek');
 const MicroProject = require('./models/MicroProject');
+const SupportTicket = require('./models/SupportTicket');
+const BlogPost = require('./models/BlogPost');
 const { encryptCertificateData, decryptCertificateData } = require('./utils/certificateCrypto');
 const { isInternOnboardingApproved, isInternPanelUnlocked, getInternLockMessage } = require('./utils/internAccess');
 const internshipRoutes = require('./internship');
@@ -254,6 +256,97 @@ app.post('/api/forgot-password', loginLimiter, async (req, res) => {
   } catch (err) {
     console.error('Forgot password error:', err.message);
     res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   POST api/request-password-reset
+// @desc    Send a secure reset-link token for password reset (User or Client)
+// @access  Public
+app.post('/api/request-password-reset', loginLimiter, async (req, res) => {
+  const normalizedEmail = String(req.body?.email || '').toLowerCase().trim();
+  if (!normalizedEmail) {
+    return res.status(400).json({ message: 'Email is required' });
+  }
+  try {
+    let account = await User.findOne({ email: normalizedEmail });
+    if (!account) {
+      account = await Client.findOne({ email: normalizedEmail });
+    }
+    if (!account) {
+      return res.status(404).json({ message: 'Account not found with this email' });
+    }
+
+    const token = crypto.randomBytes(24).toString('hex');
+    account.resetPasswordToken = crypto.createHash('sha256').update(token).digest('hex');
+    account.resetPasswordExpires = new Date(Date.now() + 60 * 60 * 1000);
+    await account.save();
+
+    const baseUrl = process.env.FRONTEND_URL || req.headers.origin || 'https://nexbyte-dev.vercel.app';
+    const resetLink = `${baseUrl.replace(/\/$/, '')}/reset-password/${token}`;
+
+    const mailRes = await sendMailSafe(
+      {
+        from: getFromAddress('NexByte Account Security'),
+        to: normalizedEmail,
+        subject: 'Reset Your NexByte Password',
+        html: `
+          <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.6;">
+            <h2>Password Reset Request</h2>
+            <p>Click the link below to set a new password (valid for 1 hour):</p>
+            <p><a href="${resetLink}" style="display:inline-block;padding:10px 18px;background:#0284c7;color:#fff;text-decoration:none;border-radius:6px;">Reset Password</a></p>
+            <p>If you did not request this, you can safely ignore this email.</p>
+          </div>
+        `,
+      },
+      'password-reset-link'
+    );
+
+    if (!mailRes.success) {
+      return res.status(500).json({ message: 'Could not send reset email. Please check SMTP configuration.' });
+    }
+    return res.json({ message: 'Password reset link has been sent to your email.' });
+  } catch (err) {
+    console.error('Request password reset error:', err);
+    return res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   POST api/reset-password/:token
+// @desc    Reset password using token
+// @access  Public
+app.post('/api/reset-password/:token', loginLimiter, async (req, res) => {
+  const { password } = req.body || {};
+  if (!password || String(password).length < 6) {
+    return res.status(400).json({ message: 'Password must be at least 6 characters long.' });
+  }
+
+  try {
+    const tokenHash = crypto.createHash('sha256').update(String(req.params.token)).digest('hex');
+    const now = new Date();
+    let account = await User.findOne({
+      resetPasswordToken: tokenHash,
+      resetPasswordExpires: { $gt: now },
+    });
+    if (!account) {
+      account = await Client.findOne({
+        resetPasswordToken: tokenHash,
+        resetPasswordExpires: { $gt: now },
+      });
+    }
+    if (!account) {
+      return res.status(400).json({ message: 'Invalid or expired reset token.' });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    account.password = await bcrypt.hash(String(password), salt);
+    account.resetPasswordToken = undefined;
+    account.resetPasswordExpires = undefined;
+    await account.save();
+
+    return res.json({ message: 'Password reset successfully! You can now log in.' });
+  } catch (err) {
+    console.error('Reset password error:', err);
+    return res.status(500).json({ message: 'Server error' });
   }
 });
 
@@ -584,6 +677,70 @@ app.post('/api/contact', [
   }
 });
 
+// @route   POST api/ai/copilot
+// @desc    Public AI Copilot for NexByte visitors
+// @access  Public
+app.post('/api/ai/copilot', async (req, res) => {
+  try {
+    const { message, history } = req.body || {};
+    const userMsg = String(message || '').trim();
+    if (!userMsg) {
+      return res.status(400).json({ message: 'Message is required' });
+    }
+
+    const lower = userMsg.toLowerCase();
+    let suggestedAction = 'estimator';
+    let suggestedLabel = 'Open Quote Estimator';
+    if (lower.includes('intern') || lower.includes('cv') || lower.includes('resume') || lower.includes('certificate')) {
+      suggestedAction = 'internship';
+      suggestedLabel = 'Explore Internship';
+    } else if (lower.includes('call') || lower.includes('meet') || lower.includes('schedule') || lower.includes('contact')) {
+      suggestedAction = 'contact';
+      suggestedLabel = 'Book 15-Min Call';
+    } else if (lower.includes('project') || lower.includes('portfolio') || lower.includes('case study') || lower.includes('work')) {
+      suggestedAction = 'projects';
+      suggestedLabel = 'View Case Studies';
+    }
+
+    let reply = '';
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+        const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+        const recentHistory = Array.isArray(history)
+          ? history.slice(-4).map((m) => `${m.role === 'user' ? 'Visitor' : 'NexByte AI'}: ${m.text}`).join('\n')
+          : '';
+        const prompt = `You are NexByte AI, a concise, helpful engineering consultant for NexByte Core (Full-Stack Web Apps, React Native Mobile Apps, AI Agents/LLM integrations, UI/UX, and Student Internships).
+Pricing starts minimal: Corporate Websites from ₹4,500, Web App/SaaS MVPs from ₹8,000, E-Commerce from ₹9,500, AI Solutions from ₹11,000, Mobile Apps from ₹12,000.
+Keep replies under 3-4 short sentences. Guide users to the Quote Estimator, 15-Min Call Booking, or Internship Signup when relevant.
+${recentHistory ? `Conversation so far:\n${recentHistory}\n` : ''}Visitor: ${userMsg}
+NexByte AI:`;
+        const result = await model.generateContent(prompt);
+        reply = result?.response?.text()?.trim() || '';
+      } catch (aiErr) {
+        console.warn('Copilot Gemini fallback:', aiErr.message);
+      }
+    }
+
+    if (!reply) {
+      if (suggestedAction === 'internship') {
+        reply = 'NexByte offers 1, 2, and 3-month remote engineering internships with real startup tasks, mentor reviews, and verifiable certificates. Sign up as an Intern, choose your track package, and upload your PDF CV to apply!';
+      } else if (suggestedAction === 'contact') {
+        reply = 'You can book a free 15-minute discovery consultation directly from our Contact page or reach us on WhatsApp (+91 9175603240). We usually respond within a few business hours.';
+      } else if (suggestedAction === 'projects') {
+        reply = 'We build scalable SaaS web platforms, mobile apps, and custom Gemini/OpenAI automation workflows with 100% source code ownership. Check our Projects page for detailed case studies!';
+      } else {
+        reply = 'We engineer custom Websites (from ₹4,500), Web Apps/SaaS (from ₹8,000), E-Commerce (from ₹9,500), AI Agents (from ₹11,000), and Mobile Apps (from ₹12,000). Use our instant Quote Estimator to configure screens & features and get a live range in seconds!';
+      }
+    }
+
+    return res.json({ reply, suggestedAction, suggestedLabel });
+  } catch (err) {
+    console.error('Copilot error:', err);
+    return res.status(500).json({ message: 'Failed to respond right now.' });
+  }
+});
+
 app.get('/api/contacts', auth, admin, async (req, res) => {
   try {
     const contacts = await Contact.find().sort({ date: -1 });
@@ -604,6 +761,83 @@ app.get('/api/admin/leads', auth, admin, async (req, res) => {
   } catch (err) {
     console.error('Error fetching leads:', err);
     res.status(500).json({ message: 'Failed to fetch leads' });
+  }
+});
+
+// @route   GET api/admin/overview
+// @desc    Aggregated KPIs and chart data for Admin Command Center
+// @access  Private (admin)
+app.get('/api/admin/overview', auth, admin, async (req, res) => {
+  try {
+    const [
+      totalClients,
+      projectsList,
+      pendingInternOnboarding,
+      totalInterns,
+      leadsList,
+      billsList,
+      tasksList,
+    ] = await Promise.all([
+      Client.countDocuments(),
+      Project.find().select('status milestone totalBudget').lean(),
+      User.find({ role: 'intern', internOnboardingStatus: 'pending_review' })
+        .select('name email internPackageTitle aiMatchScore internOnboardingSubmittedAt')
+        .sort({ internOnboardingSubmittedAt: -1 })
+        .limit(5)
+        .lean(),
+      User.countDocuments({ role: 'intern' }),
+      Contact.find().select('name email leadType leadStatus date metadata').sort({ date: -1 }).lean(),
+      Bill.find().select('amount paidAmount status dueDate').lean(),
+      Task.find().select('status').lean(),
+    ]);
+
+    const activeProjects = projectsList.filter((p) => p.status !== 'completed').length;
+    const totalRevenue = billsList.reduce((acc, b) => acc + (Number(b.paidAmount) || 0), 0);
+    const totalBilled = billsList.reduce((acc, b) => acc + (Number(b.amount) || 0), 0);
+    const pendingRevenue = Math.max(totalBilled - totalRevenue, 0);
+    const now = new Date();
+    const overdueBills = billsList.filter((b) => b.status !== 'Paid' && b.dueDate && new Date(b.dueDate) < now).length;
+
+    const openLeads = leadsList.filter((l) => !['converted', 'closed'].includes(l.leadStatus || 'new'));
+    const leadsBreakdown = {
+      inquiry: leadsList.filter((l) => (l.leadType || 'inquiry') === 'inquiry').length,
+      call_booking: leadsList.filter((l) => l.leadType === 'call_booking').length,
+      quote_request: leadsList.filter((l) => l.leadType === 'quote_request').length,
+      converted: leadsList.filter((l) => l.leadStatus === 'converted').length,
+    };
+
+    const completedTasks = tasksList.filter((t) =>
+      ['completed', 'done', 'approved'].includes(String(t.status || '').toLowerCase())
+    ).length;
+    const inProgressTasks = tasksList.filter((t) =>
+      ['in-progress', 'in progress', 'review', 'under review', 'testing'].includes(String(t.status || '').toLowerCase())
+    ).length;
+    const pendingTasks = Math.max(tasksList.length - completedTasks - inProgressTasks, 0);
+
+    res.json({
+      counts: {
+        totalClients,
+        activeProjects,
+        totalProjects: projectsList.length,
+        pendingInternOnboardingCount: pendingInternOnboarding.length,
+        totalInterns,
+        openLeadsCount: openLeads.length,
+        totalLeadsCount: leadsList.length,
+        totalRevenue,
+        pendingRevenue,
+        overdueBills,
+        completedTasks,
+        inProgressTasks,
+        pendingTasks,
+        totalTasks: tasksList.length,
+      },
+      leadsBreakdown,
+      recentPendingInterns: pendingInternOnboarding,
+      recentOpenLeads: openLeads.slice(0, 5),
+    });
+  } catch (err) {
+    console.error('Error fetching admin overview:', err);
+    res.status(500).json({ message: 'Failed to load admin overview' });
   }
 });
 
@@ -2670,6 +2904,66 @@ Include sections: 1. Overview & Goals, 2. User Roles, 3. Functional Requirements
   } catch (err) {
     console.error('Error generating client SRS draft:', err);
     return res.status(500).json({ message: 'Failed to generate SRS draft.' });
+  }
+});
+
+// @route   POST api/client/projects/:projectId/milestone-feedback
+// @desc    Client approves current milestone or requests changes
+// @access  Private (client)
+app.post('/api/client/projects/:projectId/milestone-feedback', auth, client, async (req, res) => {
+  try {
+    const { status, comment } = req.body || {};
+    if (!['approved', 'changes_requested'].includes(status)) {
+      return res.status(400).json({ message: "Invalid feedback status. Use 'approved' or 'changes_requested'." });
+    }
+
+    const project = await Project.findById(req.params.projectId);
+    if (!project) return res.status(404).json({ message: 'Project not found' });
+    if (!project.associatedClient || project.associatedClient.toString() !== req.user.id) {
+      return res.status(403).json({ message: 'Access denied for this project' });
+    }
+
+    project.clientApproval = {
+      status,
+      comment: String(comment || '').trim(),
+      updatedAt: new Date(),
+    };
+    await project.save();
+
+    const adminEmail = process.env.ADMIN_EMAIL || process.env.EMAIL_USER || 'nexbyte.dev@gmail.com';
+    sendMailSafe({
+      from: getFromAddress('NexByte Client Portal'),
+      to: adminEmail,
+      subject: `Milestone ${status === 'approved' ? 'Approved' : 'Revision Requested'}: ${project.projectName}`,
+      html: `<p>Client submitted milestone feedback for <strong>${project.projectName}</strong> (${project.milestone}).</p><p><strong>Status:</strong> ${status}</p><p><strong>Comment:</strong> ${project.clientApproval.comment || 'None'}</p>`,
+    }, 'client-milestone-feedback').catch(() => {});
+
+    return res.json({ message: 'Milestone feedback saved!', project });
+  } catch (err) {
+    console.error('Error saving milestone feedback:', err);
+    return res.status(500).json({ message: 'Failed to save milestone feedback' });
+  }
+});
+
+// @route   PUT api/projects/:id/deliverables
+// @desc    Admin sets staging, figma, and repo deliverable links on a project
+// @access  Private (admin)
+app.put('/api/projects/:id/deliverables', auth, admin, async (req, res) => {
+  try {
+    const { stagingUrl, figmaUrl, repoUrl } = req.body || {};
+    const project = await Project.findById(req.params.id);
+    if (!project) return res.status(404).json({ message: 'Project not found' });
+
+    project.deliverables = {
+      stagingUrl: String(stagingUrl || '').trim(),
+      figmaUrl: String(figmaUrl || '').trim(),
+      repoUrl: String(repoUrl || '').trim(),
+    };
+    await project.save();
+    return res.json(project);
+  } catch (err) {
+    console.error('Error updating deliverables:', err);
+    return res.status(500).json({ message: 'Failed to update deliverables' });
   }
 });
 
@@ -5462,7 +5756,7 @@ app.get('/api/intern/group-meetings', verifyIntern, async (req, res) => {
 // @access  Private (intern)
 app.put('/api/intern/tasks/:id', verifyIntern, async (req, res) => {
   try {
-    const { status } = req.body;
+    const { status, prUrl, demoUrl } = req.body;
     
     console.log('DEBUG: Intern task update request:', {
       taskId: req.params.id,
@@ -5497,6 +5791,12 @@ app.put('/api/intern/tasks/:id', verifyIntern, async (req, res) => {
 
     // Update the task status with timing/credit tracking
     await applyTaskStatusTransition(task, status);
+    if (typeof prUrl === 'string') {
+      task.prUrl = prUrl.trim();
+    }
+    if (typeof demoUrl === 'string') {
+      task.demoUrl = demoUrl.trim();
+    }
     const updatedTask = await task.save();
     
     console.log('DEBUG: Task updated successfully:', updatedTask.status);
@@ -5510,6 +5810,324 @@ app.put('/api/intern/tasks/:id', verifyIntern, async (req, res) => {
     console.error('ERROR in intern task update:', err);
     console.error('Stack trace:', err.stack);
     res.status(500).json({ message: 'Server Error', error: err.message });
+  }
+});
+
+// @route   GET api/intern/leaderboard
+// @desc    Get top interns leaderboard by completed tasks and diary activity
+// @access  Private (intern)
+app.get('/api/intern/leaderboard', verifyIntern, async (req, res) => {
+  try {
+    const interns = await User.find({
+      role: 'intern',
+      $or: [{ internOnboardingStatus: 'approved' }, { internOnboardingStatus: { $exists: false } }],
+    })
+      .select('name firstName lastName email skills')
+      .lean();
+
+    const internIds = interns.map((i) => i._id);
+    const [completedCounts, diaryCounts] = await Promise.all([
+      Task.aggregate([
+        { $match: { assignedTo: { $in: internIds }, status: { $in: ['completed', 'Done', 'approved'] } } },
+        { $group: { _id: '$assignedTo', count: { $sum: 1 } } },
+      ]),
+      Diary.aggregate([
+        { $match: { intern: { $in: internIds } } },
+        { $group: { _id: '$intern', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const taskMap = Object.fromEntries(completedCounts.map((c) => [String(c._id), c.count]));
+    const diaryMap = Object.fromEntries(diaryCounts.map((c) => [String(c._id), c.count]));
+
+    const ranked = interns
+      .map((i) => {
+        const idStr = String(i._id);
+        const completedTasks = taskMap[idStr] || 0;
+        const diaryCount = diaryMap[idStr] || 0;
+        const points = completedTasks * 20 + diaryCount * 5;
+        const displayName =
+          i.name || [i.firstName, i.lastName].filter(Boolean).join(' ').trim() || (i.email ? i.email.split('@')[0] : 'Intern');
+        return {
+          _id: i._id,
+          displayName,
+          track: Array.isArray(i.skills) && i.skills.length > 0 ? i.skills[0] : 'Engineering',
+          completedTasks,
+          diaryCount,
+          points,
+          isMe: idStr === String(req.user.id),
+        };
+      })
+      .sort((a, b) => b.points - a.points)
+      .slice(0, 8);
+
+    return res.json(ranked);
+  } catch (err) {
+    console.error('Error building intern leaderboard:', err);
+    return res.status(500).json({ message: 'Failed to load leaderboard' });
+  }
+});
+
+// @route   POST api/intern/check-in
+// @desc    Record daily intern attendance check-in and update streak
+// @access  Private (intern)
+app.post('/api/intern/check-in', verifyIntern, async (req, res) => {
+  try {
+    const intern = await User.findById(req.user.id);
+    if (!intern) return res.status(404).json({ message: 'Intern not found' });
+
+    // IST date YYYY-MM-DD
+    const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    const todayKey = istNow.toISOString().split('T')[0];
+    const istYesterday = new Date(istNow.getTime() - 24 * 60 * 60 * 1000);
+    const yesterdayKey = istYesterday.toISOString().split('T')[0];
+
+    const dates = Array.isArray(intern.internCheckInDates) ? intern.internCheckInDates : [];
+    const alreadyCheckedIn = intern.internLastCheckInDate === todayKey || dates.includes(todayKey);
+
+    if (alreadyCheckedIn) {
+      return res.json({
+        alreadyCheckedIn: true,
+        message: 'Already checked in today!',
+        currentStreak: intern.internCurrentStreak || 1,
+        longestStreak: intern.internLongestStreak || 1,
+        totalCheckIns: dates.length,
+        lastCheckInDate: todayKey,
+      });
+    }
+
+    const nextStreak = intern.internLastCheckInDate === yesterdayKey ? (intern.internCurrentStreak || 0) + 1 : 1;
+    const nextLongest = Math.max(intern.internLongestStreak || 0, nextStreak);
+    dates.push(todayKey);
+
+    intern.internCheckInDates = dates;
+    intern.internLastCheckInDate = todayKey;
+    intern.internCurrentStreak = nextStreak;
+    intern.internLongestStreak = nextLongest;
+    await intern.save();
+
+    return res.json({
+      alreadyCheckedIn: false,
+      message: `Checked in! ${nextStreak}-day streak active.`,
+      currentStreak: nextStreak,
+      longestStreak: nextLongest,
+      totalCheckIns: dates.length,
+      lastCheckInDate: todayKey,
+    });
+  } catch (err) {
+    console.error('Error recording intern check-in:', err);
+    return res.status(500).json({ message: 'Failed to record daily check-in' });
+  }
+});
+
+// --- Client Support Tickets ---
+app.get('/api/client/tickets', auth, client, async (req, res) => {
+  try {
+    const tickets = await SupportTicket.find({ client: req.user.id }).sort({ updatedAt: -1 }).lean();
+    res.json(tickets);
+  } catch (err) {
+    console.error('Error fetching client tickets:', err);
+    res.status(500).json({ message: 'Failed to load tickets' });
+  }
+});
+
+app.post('/api/client/tickets', auth, client, async (req, res) => {
+  try {
+    const { subject, category, priority, message } = req.body || {};
+    if (!subject || !message) {
+      return res.status(400).json({ message: 'Subject and initial message are required.' });
+    }
+    const clientDoc = await Client.findById(req.user.id).select('clientName contactPerson email');
+    if (!clientDoc) return res.status(404).json({ message: 'Client not found' });
+
+    const ticket = await SupportTicket.create({
+      client: req.user.id,
+      subject: String(subject).trim(),
+      category: category || 'General',
+      priority: priority || 'medium',
+      status: 'open',
+      messages: [
+        {
+          senderRole: 'client',
+          senderName: clientDoc.contactPerson || clientDoc.clientName,
+          text: String(message).trim(),
+        },
+      ],
+    });
+
+    res.status(201).json(ticket);
+  } catch (err) {
+    console.error('Error creating support ticket:', err);
+    res.status(500).json({ message: 'Failed to create ticket' });
+  }
+});
+
+app.post('/api/client/tickets/:id/reply', auth, async (req, res) => {
+  try {
+    const { text } = req.body || {};
+    if (!text || !String(text).trim()) {
+      return res.status(400).json({ message: 'Reply text is required.' });
+    }
+
+    const ticket = await SupportTicket.findById(req.params.id);
+    if (!ticket) return res.status(404).json({ message: 'Ticket not found' });
+
+    const isAdminUser = req.user.role === 'admin';
+    const isOwnerClient = req.user.role === 'client' && String(ticket.client) === String(req.user.id);
+    if (!isAdminUser && !isOwnerClient) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
+    ticket.messages.push({
+      senderRole: isAdminUser ? 'admin' : 'client',
+      senderName: isAdminUser ? 'NexByte Support' : 'Client',
+      text: String(text).trim(),
+    });
+    if (isAdminUser && ticket.status === 'open') {
+      ticket.status = 'in_progress';
+    }
+    await ticket.save();
+
+    const populated = await SupportTicket.findById(ticket._id).populate('client', 'clientName contactPerson email');
+    res.json(populated);
+  } catch (err) {
+    console.error('Error replying to ticket:', err);
+    res.status(500).json({ message: 'Failed to send reply' });
+  }
+});
+
+app.get('/api/admin/tickets', auth, admin, async (req, res) => {
+  try {
+    const tickets = await SupportTicket.find()
+      .populate('client', 'clientName contactPerson email projectName')
+      .sort({ updatedAt: -1 })
+      .lean();
+    res.json(tickets);
+  } catch (err) {
+    console.error('Error fetching admin tickets:', err);
+    res.status(500).json({ message: 'Failed to load tickets' });
+  }
+});
+
+app.patch('/api/admin/tickets/:id/status', auth, admin, async (req, res) => {
+  try {
+    const { status } = req.body || {};
+    if (!['open', 'in_progress', 'resolved'].includes(status)) {
+      return res.status(400).json({ message: 'Invalid ticket status' });
+    }
+    const ticket = await SupportTicket.findByIdAndUpdate(
+      req.params.id,
+      { $set: { status } },
+      { new: true }
+    ).populate('client', 'clientName contactPerson email projectName');
+    if (!ticket) return res.status(404).json({ message: 'Ticket not found' });
+    res.json(ticket);
+  } catch (err) {
+    console.error('Error updating ticket status:', err);
+    res.status(500).json({ message: 'Failed to update ticket status' });
+  }
+});
+
+// --- Engineering Blog / Insights ---
+const DEFAULT_BLOG_POSTS = [
+  {
+    title: 'Shipping Production SaaS MVPs in 14 Days with React & Node.js',
+    slug: 'shipping-production-saas-mvps-in-14-days',
+    category: 'Architecture',
+    excerpt: 'How NexByte structures authentication, milestone tracking, and modular REST APIs to get startups live quickly without sacrificing security.',
+    content: 'Launching an MVP quickly does not mean cutting architectural corners. At NexByte Core, we pair modular Express APIs with strict role-based JWT auth, clean React component boundaries, and automated CI checks on Vercel.\n\nKey pillars of our 14-day build cycle:\n1. Day 1–2: Scope lock and AI-assisted SRS sign-off.\n2. Day 3–7: Core data models, auth, and primary user flows.\n3. Day 8–11: Payments (Razorpay/Stripe), automated emails, and Admin visibility.\n4. Day 12–14: Performance audit, staging verification, and full source code handover.',
+    author: 'NexByte Architecture Team',
+    tags: ['React', 'Node.js', 'MVP', 'SaaS'],
+    readTime: '4 min read',
+  },
+  {
+    title: 'Integrating Gemini AI Workflows Safely Into Business Portals',
+    slug: 'integrating-gemini-ai-workflows-safely',
+    category: 'AI Engineering',
+    excerpt: 'Practical patterns for structured JSON outputs, deterministic fallbacks, and resume/SRS automation using Google Gemini.',
+    content: 'Production AI features fail when teams treat LLM responses as guaranteed. Whenever we integrate Gemini into client or internal tools—such as automated SRS drafting or resume screening—we enforce strict output parsing and always provide a deterministic fallback.\n\nThis guarantees zero downtime even if rate limits trigger or API keys rotate, while still giving teams instant AI leverage.',
+    author: 'NexByte AI Lab',
+    tags: ['Gemini', 'LLM', 'Automation'],
+    readTime: '5 min read',
+  },
+  {
+    title: 'Why 100% Source Code Ownership Matters for Founders',
+    slug: 'why-source-code-ownership-matters',
+    category: 'Product Strategy',
+    excerpt: 'Avoid agency lock-in by ensuring clean Git repositories, environment documentation, and transferable cloud infrastructure from day one.',
+    content: 'Too many founders discover late that their software vendor controls the repository, hosting credentials, and deployment pipeline. Every NexByte engagement delivers clean Git history, documented .env templates, and direct repository ownership so your internal team can scale effortlessly.',
+    author: 'NexByte Leadership',
+    tags: ['Founders', 'Clean Code', 'Ownership'],
+    readTime: '3 min read',
+  },
+];
+
+app.get('/api/blogs', async (req, res) => {
+  try {
+    let posts = await BlogPost.find({ published: true }).sort({ createdAt: -1 }).lean();
+    if (posts.length === 0) {
+      await BlogPost.insertMany(DEFAULT_BLOG_POSTS);
+      posts = await BlogPost.find({ published: true }).sort({ createdAt: -1 }).lean();
+    }
+    res.json(posts);
+  } catch (err) {
+    console.error('Error fetching blogs:', err);
+    res.status(500).json({ message: 'Failed to load blog posts' });
+  }
+});
+
+app.get('/api/admin/blogs', auth, admin, async (req, res) => {
+  try {
+    const posts = await BlogPost.find().sort({ createdAt: -1 }).lean();
+    res.json(posts);
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to load blogs' });
+  }
+});
+
+app.post('/api/admin/blogs', auth, admin, async (req, res) => {
+  try {
+    const { title, category, excerpt, content, author, tags, readTime } = req.body || {};
+    if (!title || !excerpt || !content) {
+      return res.status(400).json({ message: 'Title, excerpt, and content are required.' });
+    }
+    const baseSlug = String(title)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '');
+    const slug = `${baseSlug}-${Date.now().toString(36)}`;
+    const normalizedTags = Array.isArray(tags)
+      ? tags
+      : String(tags || '')
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean);
+
+    const post = await BlogPost.create({
+      title: String(title).trim(),
+      slug,
+      category: String(category || 'Engineering').trim(),
+      excerpt: String(excerpt).trim(),
+      content: String(content).trim(),
+      author: String(author || 'NexByte Engineering Team').trim(),
+      tags: normalizedTags,
+      readTime: String(readTime || '4 min read').trim(),
+      published: true,
+    });
+    res.status(201).json(post);
+  } catch (err) {
+    console.error('Error creating blog post:', err);
+    res.status(500).json({ message: 'Failed to publish blog post' });
+  }
+});
+
+app.delete('/api/admin/blogs/:id', auth, admin, async (req, res) => {
+  try {
+    const deleted = await BlogPost.findByIdAndDelete(req.params.id);
+    if (!deleted) return res.status(404).json({ message: 'Blog post not found' });
+    res.json({ message: 'Blog post deleted' });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to delete blog post' });
   }
 });
 
@@ -5553,6 +6171,12 @@ app.put('/api/member/tasks/:id', auth, async (req, res) => {
 
     // Update the task status with timing/credit tracking
     await applyTaskStatusTransition(task, status);
+    if (typeof prUrl === 'string') {
+      task.prUrl = prUrl.trim();
+    }
+    if (typeof demoUrl === 'string') {
+      task.demoUrl = demoUrl.trim();
+    }
     const updatedTask = await task.save();
     
     console.log('DEBUG: Task updated successfully:', updatedTask.status);

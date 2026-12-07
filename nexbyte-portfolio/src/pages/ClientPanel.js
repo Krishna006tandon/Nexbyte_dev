@@ -32,6 +32,12 @@ const ClientPanel = () => {
   const [srsDraftInput, setSrsDraftInput] = useState({ targetUsers: '', keyFeatures: '' });
   const [srsDraftText, setSrsDraftText] = useState('');
   const [srsDraftLoading, setSrsDraftLoading] = useState(false);
+  const [milestoneComments, setMilestoneComments] = useState({});
+  const [milestoneSubmittingId, setMilestoneSubmittingId] = useState(null);
+  const [tickets, setTickets] = useState([]);
+  const [ticketForm, setTicketForm] = useState({ subject: '', category: 'General', priority: 'medium', message: '' });
+  const [ticketCreating, setTicketCreating] = useState(false);
+  const [ticketReplies, setTicketReplies] = useState({});
 
   const handlePayNow = (bill) => {
     setSelectedBill(bill);
@@ -179,6 +185,63 @@ const ClientPanel = () => {
     fetchBills();
   }, [resolvedClientId]);
 
+  useEffect(() => {
+    const fetchTickets = async () => {
+      if (!resolvedClientId) return;
+      try {
+        const token = localStorage.getItem('token');
+        const res = await fetch('/api/client/tickets', { headers: { 'x-auth-token': token } });
+        if (res.ok) {
+          const dataList = await res.json();
+          setTickets(Array.isArray(dataList) ? dataList : []);
+        }
+      } catch (err) {
+        console.error('Failed to fetch support tickets:', err);
+      }
+    };
+    fetchTickets();
+  }, [resolvedClientId]);
+
+  const handleCreateTicket = async (e) => {
+    e.preventDefault();
+    setTicketCreating(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch('/api/client/tickets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+        body: JSON.stringify(ticketForm),
+      });
+      const created = await res.json();
+      if (!res.ok) throw new Error(created.message || 'Failed to create ticket');
+      setTickets((prev) => [created, ...prev]);
+      setTicketForm({ subject: '', category: 'General', priority: 'medium', message: '' });
+    } catch (err) {
+      alert(err.message || 'Could not create ticket');
+    } finally {
+      setTicketCreating(false);
+    }
+  };
+
+  const handleReplyTicket = async (ticketId) => {
+    const text = (ticketReplies[ticketId] || '').trim();
+    if (!text) return;
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`/api/client/tickets/${ticketId}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+        body: JSON.stringify({ text }),
+      });
+      const updated = await res.json();
+      if (!res.ok) throw new Error(updated.message || 'Failed to send reply');
+      setTickets((prev) => prev.map((t) => (t._id === ticketId ? updated : t)));
+      setTicketReplies((prev) => ({ ...prev, [ticketId]: '' }));
+    } catch (err) {
+      alert(err.message || 'Failed to send reply');
+    }
+  };
+
   const handleSendMessage = async (e) => {
     e.preventDefault();
     setMessageStatus('Sending...');
@@ -293,6 +356,63 @@ const ClientPanel = () => {
     a.download = `${(data?.clientData?.project || 'project').replace(/\s+/g, '_')}_SRS_Draft.md`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleMilestoneFeedback = async (projectId, status) => {
+    setMilestoneSubmittingId(projectId);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`/api/client/projects/${projectId}/milestone-feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+        body: JSON.stringify({ status, comment: milestoneComments[projectId] || '' }),
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.message || 'Failed to submit feedback');
+      setProjects((prev) => prev.map((p) => (p._id === projectId ? result.project : p)));
+      setMilestoneComments((prev) => ({ ...prev, [projectId]: '' }));
+    } catch (err) {
+      alert(err.message || 'Failed to submit milestone feedback');
+    } finally {
+      setMilestoneSubmittingId(null);
+    }
+  };
+
+  const handleDownloadReceipt = (bill) => {
+    if (!window.html2pdf) {
+      alert('PDF generator is still loading. Please try again.');
+      return;
+    }
+    const receiptHtml = `
+      <div style="font-family: Arial, sans-serif; color: #0f172a; padding: 36px; max-width: 700px; margin: auto; border: 1px solid #cbd5e1; border-radius: 8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0ea5e9; padding-bottom:16px; margin-bottom:20px;">
+          <div>
+            <h2 style="margin:0; color:#0369a1;">PAYMENT RECEIPT</h2>
+            <p style="margin:4px 0 0; color:#475569;">NexByte Core Studio</p>
+          </div>
+          <div style="text-align:right;">
+            <strong style="color:#059669; font-size:1.1rem;">PAID ✓</strong>
+            <div style="font-size:12px; color:#64748b;">Receipt #${bill._id}</div>
+          </div>
+        </div>
+        <p><strong>Received From:</strong> ${data?.clientData?.contactPerson} (${data?.clientData?.name})</p>
+        <p><strong>Project:</strong> ${data?.clientData?.project}</p>
+        <p><strong>Description:</strong> ${bill.description || 'Project Milestone Payment'}</p>
+        <p><strong>Total Bill Amount:</strong> ₹${Number(bill.amount || 0).toFixed(2)}</p>
+        <p><strong>Amount Paid:</strong> ₹${Number(bill.paidAmount || 0).toFixed(2)}</p>
+        <p><strong>Payment Date:</strong> ${new Date(bill.paidAt || bill.updatedAt || Date.now()).toLocaleDateString()}</p>
+        <p style="margin-top:32px; font-size:12px; color:#64748b; text-align:center;">Thank you for partnering with NexByte Core!</p>
+      </div>
+    `;
+    const el = document.createElement('div');
+    el.innerHTML = receiptHtml;
+    window.html2pdf().from(el).set({
+      margin: 0.2,
+      filename: `receipt_${bill._id}.pdf`,
+      image: { type: 'jpeg', quality: 0.98 },
+      html2canvas: { scale: 2, backgroundColor: '#ffffff' },
+      jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' },
+    }).save();
   };
 
   const loadRazorpayCheckout = () => {
@@ -743,6 +863,55 @@ const ClientPanel = () => {
             <p><strong>Due Date:</strong> {project.projectDeadline ? new Date(project.projectDeadline).toLocaleDateString() : 'TBD'}</p>
             <p><strong>Maint. Charge:</strong> ₹{(project.monthlyMaintenanceCharge || 0).toLocaleString()}</p>
           </div>
+
+          {(project.deliverables?.stagingUrl || project.deliverables?.figmaUrl || project.deliverables?.repoUrl) && (
+            <div style={{ marginTop: '14px', padding: '12px', borderRadius: '8px', background: '#21262d', border: '1px solid #30363d', display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <strong style={{ color: '#e6edf3' }}>Deliverables:</strong>
+              {project.deliverables.stagingUrl && (
+                <a href={project.deliverables.stagingUrl} target="_blank" rel="noreferrer" style={{ color: '#58a6ff' }}>Live Staging ↗</a>
+              )}
+              {project.deliverables.figmaUrl && (
+                <a href={project.deliverables.figmaUrl} target="_blank" rel="noreferrer" style={{ color: '#a78bfa' }}>Figma Design ↗</a>
+              )}
+              {project.deliverables.repoUrl && (
+                <a href={project.deliverables.repoUrl} target="_blank" rel="noreferrer" style={{ color: '#3fb950' }}>Repository ↗</a>
+              )}
+            </div>
+          )}
+
+          <div style={{ marginTop: '16px', padding: '14px', borderRadius: '8px', background: '#0d1117', border: '1px solid #30363d' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+              <strong>Milestone Sign-Off ({project.milestone || 'Planning'})</strong>
+              <span style={{ fontSize: '0.85rem', color: project.clientApproval?.status === 'approved' ? '#3fb950' : project.clientApproval?.status === 'changes_requested' ? '#f85149' : '#8b949e' }}>
+                Status: {project.clientApproval?.status || 'pending'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                placeholder="Optional feedback or revision notes..."
+                value={milestoneComments[project._id] || ''}
+                onChange={(e) => setMilestoneComments((prev) => ({ ...prev, [project._id]: e.target.value }))}
+                style={{ flex: 1, minWidth: '200px', padding: '8px 10px', borderRadius: '6px', border: '1px solid #30363d', background: '#161b22', color: '#fff' }}
+              />
+              <button
+                type="button"
+                className="download-btn"
+                disabled={milestoneSubmittingId === project._id}
+                onClick={() => handleMilestoneFeedback(project._id, 'approved')}
+              >
+                Approve Milestone ✓
+              </button>
+              <button
+                type="button"
+                className="pay-now-btn"
+                disabled={milestoneSubmittingId === project._id}
+                onClick={() => handleMilestoneFeedback(project._id, 'changes_requested')}
+              >
+                Request Changes
+              </button>
+            </div>
+          </div>
         </div>
       )}) : <p>No projects found yet. Submit your project brief below to initialize your project.</p>}
 
@@ -855,6 +1024,9 @@ const ClientPanel = () => {
                       <button className="pay-now-btn" onClick={() => handlePayNow(bill)}>Pay Now</button>
                     )}
                     <button className="download-btn" onClick={() => handleDownloadBill(bill)}>Download Bill</button>
+                    {(status === 'Paid' || (bill.paidAmount || 0) > 0) && (
+                      <button className="download-btn" onClick={() => handleDownloadReceipt(bill)}>Download Receipt</button>
+                    )}
                   </div>
               </div>
             );
@@ -980,6 +1152,94 @@ const ClientPanel = () => {
     </div>
   );
 
+  const renderTickets = () => (
+    <div className="srs-view">
+      <h2>Support Tickets & Discussion</h2>
+      <div style={{ marginBottom: '24px', padding: '18px', border: '1px solid #30363d', borderRadius: '8px', background: '#161b22' }}>
+        <h3>Open a New Support Ticket</h3>
+        <form onSubmit={handleCreateTicket} style={{ display: 'grid', gap: '10px', marginTop: '10px' }}>
+          <input
+            type="text"
+            placeholder="Subject (e.g., Need staging domain update)"
+            value={ticketForm.subject}
+            onChange={(e) => setTicketForm({ ...ticketForm, subject: e.target.value })}
+            required
+            style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <select
+              value={ticketForm.category}
+              onChange={(e) => setTicketForm({ ...ticketForm, category: e.target.value })}
+              style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+            >
+              <option value="General">General</option>
+              <option value="Feature Request">Feature Request</option>
+              <option value="Bug / Issue">Bug / Issue</option>
+              <option value="Billing">Billing</option>
+            </select>
+            <select
+              value={ticketForm.priority}
+              onChange={(e) => setTicketForm({ ...ticketForm, priority: e.target.value })}
+              style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+            >
+              <option value="low">Low Priority</option>
+              <option value="medium">Medium Priority</option>
+              <option value="high">High Priority</option>
+            </select>
+          </div>
+          <textarea
+            rows="3"
+            placeholder="Describe your question or issue..."
+            value={ticketForm.message}
+            onChange={(e) => setTicketForm({ ...ticketForm, message: e.target.value })}
+            required
+            style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+          />
+          <button type="submit" className="download-btn" disabled={ticketCreating} style={{ width: 'fit-content' }}>
+            {ticketCreating ? 'Submitting...' : 'Submit Ticket'}
+          </button>
+        </form>
+      </div>
+
+      <div style={{ display: 'grid', gap: '16px' }}>
+        {tickets.length > 0 ? tickets.map((t) => (
+          <div key={t._id} style={{ padding: '16px', border: '1px solid #30363d', borderRadius: '8px', background: '#161b22' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <h3 style={{ margin: 0 }}>{t.subject}</h3>
+              <span style={{ fontSize: '0.82rem', padding: '4px 10px', borderRadius: '999px', background: t.status === 'resolved' ? 'rgba(16,185,129,0.2)' : 'rgba(56,189,248,0.2)', color: t.status === 'resolved' ? '#34d399' : '#38bdf8' }}>
+                {t.category} • {t.priority} • {t.status}
+              </span>
+            </div>
+            <div style={{ marginTop: '12px', display: 'grid', gap: '8px', maxHeight: '220px', overflowY: 'auto' }}>
+              {(t.messages || []).map((m, idx) => (
+                <div key={idx} style={{ padding: '8px 12px', borderRadius: '8px', background: m.senderRole === 'admin' ? 'rgba(56,189,248,0.12)' : '#0d1117', border: '1px solid #30363d' }}>
+                  <div style={{ fontSize: '0.78rem', color: '#8b949e' }}>
+                    <strong>{m.senderRole === 'admin' ? 'NexByte Support' : 'You'}</strong> • {new Date(m.createdAt).toLocaleString()}
+                  </div>
+                  <p style={{ margin: '4px 0 0' }}>{m.text}</p>
+                </div>
+              ))}
+            </div>
+            {t.status !== 'resolved' && (
+              <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+                <input
+                  type="text"
+                  placeholder="Write a reply..."
+                  value={ticketReplies[t._id] || ''}
+                  onChange={(e) => setTicketReplies((prev) => ({ ...prev, [t._id]: e.target.value }))}
+                  style={{ flex: 1, padding: '8px 10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+                />
+                <button type="button" className="download-btn" onClick={() => handleReplyTicket(t._id)}>
+                  Reply
+                </button>
+              </div>
+            )}
+          </div>
+        )) : <p>No support tickets yet.</p>}
+      </div>
+    </div>
+  );
+
   return (
     <div className="client-panel-container">
       <div className="sidebar">
@@ -994,6 +1254,9 @@ const ClientPanel = () => {
           <li onClick={() => setActiveView('billing')} className={activeView === 'billing' ? 'active' : ''}>
             Billing
           </li>
+          <li onClick={() => setActiveView('tickets')} className={activeView === 'tickets' ? 'active' : ''}>
+            Support Tickets
+          </li>
           <li onClick={() => setActiveView('profile')} className={activeView === 'profile' ? 'active' : ''}>
             Profile
           </li>
@@ -1004,6 +1267,7 @@ const ClientPanel = () => {
         {activeView === 'dashboard' && renderDashboard()}
         {activeView === 'srs' && renderSrs()}
         {activeView === 'billing' && renderBilling()}
+        {activeView === 'tickets' && renderTickets()}
         {activeView === 'profile' && renderProfile()}
 
         {isModalOpen && selectedBill && (

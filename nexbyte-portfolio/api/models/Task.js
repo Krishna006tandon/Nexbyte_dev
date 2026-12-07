@@ -73,6 +73,14 @@ const TaskSchema = new Schema({
   },
   completedAt: {
     type: Date,
+  },
+  prUrl: {
+    type: String,
+    default: ''
+  },
+  demoUrl: {
+    type: String,
+    default: ''
   }
 });
 

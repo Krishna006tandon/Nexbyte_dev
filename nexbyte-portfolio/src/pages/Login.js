@@ -1,5 +1,5 @@
 import React, { useState, useContext } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import '../components/Form.css';
 import './Auth.css';
@@ -102,10 +102,18 @@ const Login = () => {
             />
           </div>
           {error && <p className="error-message">{error}</p>}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' }}>
+            <Link to="/forgot-password" style={{ fontSize: '0.88rem', color: '#38bdf8' }}>
+              Forgot Password?
+            </Link>
+          </div>
           <button type="submit" className="btn btn-primary" style={{width: '100%'}} disabled={loading}>
             {loading ? 'Logging in...' : 'Login'}
           </button>
         </form>
+        <p className="switch-auth" style={{ marginTop: '16px', textAlign: 'center' }}>
+          Don't have an account? <Link to="/signup">Create Account</Link>
+        </p>
       </div>
     </div>
   );

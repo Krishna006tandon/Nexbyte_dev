@@ -50,6 +50,12 @@ const userSchema = new mongoose.Schema({
   aiMatchScore: { type: Number },
   aiSummary: { type: String, trim: true },
   aiExtractedSkills: [{ type: String }],
+  resetPasswordToken: { type: String },
+  resetPasswordExpires: { type: Date },
+  internCurrentStreak: { type: Number, default: 0 },
+  internLongestStreak: { type: Number, default: 0 },
+  internLastCheckInDate: { type: String, default: '' },
+  internCheckInDates: [{ type: String }],
 
   // Track current internship & certificate status
   internshipStatus: { 

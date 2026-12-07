@@ -29,6 +29,8 @@ const InternPanel = () => {
   const [internOfWeek, setInternOfWeek] = useState(null);
   const [myInternOfWeekWins, setMyInternOfWeekWins] = useState(0);
   const [microProjects, setMicroProjects] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [checkInLoading, setCheckInLoading] = useState(false);
 
   // AI Growth analysis (generated on demand)
   const [growthAnalysis, setGrowthAnalysis] = useState(null);
@@ -46,6 +48,8 @@ const InternPanel = () => {
   const [showViewModal, setShowViewModal] = useState(false);
   const [selectedTask, setSelectedTask] = useState(null);
   const [updateStatus, setUpdateStatus] = useState('');
+  const [updatePrUrl, setUpdatePrUrl] = useState('');
+  const [updateDemoUrl, setUpdateDemoUrl] = useState('');
   const [diaryEntry, setDiaryEntry] = useState('');
   const [reportForm, setReportForm] = useState({
     skillsLearnedText: '',
@@ -164,7 +168,7 @@ const InternPanel = () => {
       }
 
       // Fetch remaining data with fallbacks
-      const [tasksData, diaryData, reportsData, notificationsData, resourcesData, presentationTopicsData, groupMeetingsData, teamData, internshipRes, internReportRes, internOfWeekRes, myWinsRes, microProjectsRes, newCertRes] = await Promise.all([
+      const [tasksData, diaryData, reportsData, notificationsData, resourcesData, presentationTopicsData, groupMeetingsData, teamData, internshipRes, internReportRes, internOfWeekRes, myWinsRes, microProjectsRes, newCertRes, leaderboardRes] = await Promise.all([
         fetchWithErrorHandling('/api/tasks', []), // Uses intern auth middleware
         fetchWithErrorHandling('/api/diary', []),
         fetchWithErrorHandling('/api/reports', []),
@@ -178,7 +182,8 @@ const InternPanel = () => {
         fetchWithErrorHandling('/api/intern-of-week/current', null),
         fetchWithErrorHandling('/api/intern-of-week/me', { totalSelectionsForMe: 0 }),
         fetchWithErrorHandling('/api/intern/microprojects', []),
-        fetchWithErrorHandling('/api/intern/my-certificate', null)
+        fetchWithErrorHandling('/api/intern/my-certificate', null),
+        fetchWithErrorHandling('/api/intern/leaderboard', [])
       ]);
 
       // Use new NexbyteCertificate if available, otherwise fallback to old certificate data
@@ -201,6 +206,7 @@ const InternPanel = () => {
       setInternOfWeek(internOfWeekRes?.internOfWeek || null);
       setMyInternOfWeekWins(Number(myWinsRes?.totalSelectionsForMe || 0));
       setMicroProjects(Array.isArray(microProjectsRes) ? microProjectsRes : []);
+      setLeaderboard(Array.isArray(leaderboardRes) ? leaderboardRes : []);
 
     } catch (err) {
       console.error('Error in fetchInternData:', err);
@@ -499,6 +505,8 @@ const InternPanel = () => {
         const task = await response.json();
         setSelectedTask(task);
         setUpdateStatus(task.status);
+        setUpdatePrUrl(task.prUrl || '');
+        setUpdateDemoUrl(task.demoUrl || '');
         setShowUpdateModal(true);
       }
     } catch (err) {
@@ -513,29 +521,21 @@ const InternPanel = () => {
     try {
       const token = localStorage.getItem('token');
       
-      // Direct task update with task ID
-      let response = await fetch(`/api/tasks/${selectedTask._id}`, {
+      // Update via intern-specific endpoint (supports PR & demo links)
+      let response = await fetch(`/api/intern/tasks/${selectedTask._id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           'x-auth-token': token
         },
-        body: JSON.stringify({ status: updateStatus })
+        body: JSON.stringify({
+          status: updateStatus,
+          prUrl: updatePrUrl,
+          demoUrl: updateDemoUrl,
+        })
       });
-      
-      // If direct update fails, try intern-specific endpoint for backend save
-      if (!response.ok && response.status === 403) {
-        response = await fetch(`/api/intern/tasks/${selectedTask._id}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-auth-token': token
-          },
-          body: JSON.stringify({ status: updateStatus })
-        });
-      }
-      
-      // If intern endpoint fails, try status update endpoint
+
+      // Fallback if needed
       if (!response.ok && (response.status === 403 || response.status === 404)) {
         response = await fetch(`/api/tasks/${selectedTask._id}/status`, {
           method: 'PUT',
@@ -935,6 +935,36 @@ const InternPanel = () => {
       toast.error(err.message || 'Failed to submit onboarding request.');
     } finally {
       setOnboardingSubmitting(false);
+    }
+  };
+
+  const handleDailyCheckIn = async () => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    setCheckInLoading(true);
+    try {
+      const res = await fetch('/api/intern/check-in', {
+        method: 'POST',
+        headers: { 'x-auth-token': token },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Check-in failed');
+      toast.success(data.message || 'Checked in for today!');
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              internCurrentStreak: data.currentStreak,
+              internLongestStreak: data.longestStreak,
+              internLastCheckInDate: data.lastCheckInDate,
+              internCheckInDates: Array.from(new Set([...(prev.internCheckInDates || []), data.lastCheckInDate])),
+            }
+          : prev
+      );
+    } catch (err) {
+      toast.error(err.message || 'Could not record check-in');
+    } finally {
+      setCheckInLoading(false);
     }
   };
 
@@ -1447,6 +1477,92 @@ const InternPanel = () => {
                     <p className="no-entries">No diary entries yet</p>
                   )}
                 </div>
+
+                <div className="dashboard-card">
+                  <h3>Daily Check-In Streak</h3>
+                  {(() => {
+                    const istToday = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
+                    const checkedInToday = profile?.internLastCheckInDate === istToday;
+                    const streak = profile?.internCurrentStreak || 0;
+                    const best = profile?.internLongestStreak || 0;
+                    const totalDays = Array.isArray(profile?.internCheckInDates) ? profile.internCheckInDates.length : 0;
+                    return (
+                      <div style={{ display: 'grid', gap: '10px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '1.35rem', fontWeight: 700, color: '#fbbf24' }}>
+                            🔥 {streak} Day Streak
+                          </span>
+                          <small style={{ color: '#94a3b8' }}>Best: {best}d • Total: {totalDays}d</small>
+                        </div>
+                        <button
+                          type="button"
+                          className={`btn ${checkedInToday ? 'btn-secondary' : 'btn-success'}`}
+                          onClick={handleDailyCheckIn}
+                          disabled={checkInLoading || checkedInToday}
+                        >
+                          {checkedInToday ? 'Checked In Today ✓' : checkInLoading ? 'Checking In...' : 'Check In Today'}
+                        </button>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="dashboard-card">
+                  <h3>Certificate Readiness</h3>
+                  {(() => {
+                    const completedCount = stats.completed || 0;
+                    const diaryCount = diaryEntries.length || 0;
+                    const submittedPres = presentationTopics.filter((t) => t.status === 'submitted' || t.status === 'reviewed').length;
+                    const taskScore = Math.min(completedCount / 3, 1) * 50;
+                    const diaryScore = Math.min(diaryCount / 3, 1) * 30;
+                    const presScore = Math.min(submittedPres / 1, 1) * 20;
+                    const readinessPct = Math.round(taskScore + diaryScore + presScore);
+                    return (
+                      <div style={{ display: 'grid', gap: '10px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
+                          <span>Overall Eligibility</span>
+                          <strong style={{ color: readinessPct >= 100 ? '#34d399' : '#38bdf8' }}>{readinessPct}%</strong>
+                        </div>
+                        <div style={{ height: '10px', borderRadius: '999px', background: 'rgba(148,163,184,0.2)', overflow: 'hidden' }}>
+                          <div style={{ width: `${readinessPct}%`, height: '100%', background: 'linear-gradient(90deg, #38bdf8, #34d399)' }} />
+                        </div>
+                        <small style={{ color: '#94a3b8' }}>
+                          Tasks: {Math.min(completedCount, 3)}/3 • Diary: {Math.min(diaryCount, 3)}/3 • Presentation: {Math.min(submittedPres, 1)}/1
+                        </small>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="dashboard-card">
+                  <h3>Top Interns Leaderboard</h3>
+                  {leaderboard.length > 0 ? (
+                    <div style={{ display: 'grid', gap: '8px' }}>
+                      {leaderboard.slice(0, 5).map((entry, idx) => (
+                        <div
+                          key={entry._id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '6px 10px',
+                            borderRadius: '8px',
+                            background: entry.isMe ? 'rgba(56, 189, 248, 0.14)' : 'rgba(15, 23, 42, 0.45)',
+                            border: entry.isMe ? '1px solid rgba(56, 189, 248, 0.4)' : '1px solid transparent',
+                            fontSize: '0.86rem',
+                          }}
+                        >
+                          <span>
+                            <strong>#{idx + 1}</strong> {entry.displayName} {entry.isMe ? '(You)' : ''}
+                          </span>
+                          <span style={{ color: '#34d399', fontWeight: 600 }}>{entry.points} pts</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="no-entries">Leaderboard updates as tasks are completed.</p>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -1645,6 +1761,20 @@ const InternPanel = () => {
                           <div className="assigned-by">
                             <i className="fas fa-user"></i>
                             Assigned by: {task.assignedBy}
+                          </div>
+                        )}
+                        {task.prUrl && (
+                          <div>
+                            <a href={task.prUrl} target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}>
+                              <i className="fas fa-code-branch"></i> PR Link ↗
+                            </a>
+                          </div>
+                        )}
+                        {task.demoUrl && (
+                          <div>
+                            <a href={task.demoUrl} target="_blank" rel="noreferrer" style={{ color: '#34d399' }}>
+                              <i className="fas fa-external-link-alt"></i> Live Demo ↗
+                            </a>
                           </div>
                         )}
                       </div>
@@ -2492,6 +2622,26 @@ const InternPanel = () => {
                   <option value="on-hold">On Hold</option>
                   <option value="cancelled">Cancelled</option>
                 </select>
+
+                <label htmlFor="pr-url-input" style={{ marginTop: '10px', display: 'block' }}>GitHub PR / Commit Link (Optional):</label>
+                <input
+                  id="pr-url-input"
+                  type="url"
+                  placeholder="https://github.com/..."
+                  value={updatePrUrl}
+                  onChange={(e) => setUpdatePrUrl(e.target.value)}
+                  style={{ width: '100%', padding: '8px', borderRadius: '6px', marginBottom: '8px' }}
+                />
+
+                <label htmlFor="demo-url-input" style={{ display: 'block' }}>Live Demo / Preview URL (Optional):</label>
+                <input
+                  id="demo-url-input"
+                  type="url"
+                  placeholder="https://..."
+                  value={updateDemoUrl}
+                  onChange={(e) => setUpdateDemoUrl(e.target.value)}
+                  style={{ width: '100%', padding: '8px', borderRadius: '6px', marginBottom: '10px' }}
+                />
                 
                 <div className="modal-actions">
                   <button 
@@ -2500,6 +2650,8 @@ const InternPanel = () => {
                       setShowUpdateModal(false);
                       setSelectedTask(null);
                       setUpdateStatus('');
+                      setUpdatePrUrl('');
+                      setUpdateDemoUrl('');
                     }}
                   >
                     Cancel
@@ -2507,7 +2659,12 @@ const InternPanel = () => {
                   <button 
                     className="btn btn-primary"
                     onClick={handleUpdateSubmit}
-                    disabled={!updateStatus || updateStatus === selectedTask.status}
+                    disabled={
+                      !updateStatus ||
+                      (updateStatus === selectedTask.status &&
+                        updatePrUrl === (selectedTask.prUrl || '') &&
+                        updateDemoUrl === (selectedTask.demoUrl || ''))
+                    }
                   >
                     Update Task
                   </button>
