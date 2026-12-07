@@ -5,6 +5,7 @@ const rateLimit = require('express-rate-limit');
 const multer = require('multer');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { isInternPanelUnlocked, getInternLockMessage } = require('../utils/internAccess');
 
 // Configure multer for file uploads
 const upload = multer({
@@ -76,6 +77,9 @@ const internAuthMiddleware = async (req, res, next) => {
     const user = await User.findById(req.user.id);
     if (!user || user.role !== 'intern') {
       return res.status(403).json({ message: 'Access denied, not an intern' });
+    }
+    if (!isInternPanelUnlocked(user)) {
+      return res.status(403).json({ message: getInternLockMessage(user) });
     }
 
     req.user.email = user.email; // attach email so controller can find cert

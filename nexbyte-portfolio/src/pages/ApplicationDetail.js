@@ -340,6 +340,12 @@ const ApplicationDetail = () => {
                     <label>Applied Role:</label>
                     <span>{application.role}</span>
                   </div>
+                  {typeof application.aiMatchScore === 'number' && (
+                    <div className="detail-item">
+                      <label>AI Resume Match:</label>
+                      <span><strong>{application.aiMatchScore}%</strong> — {application.aiSummary || 'Screened'}</span>
+                    </div>
+                  )}
                   <div className="detail-item">
                     <label>Date Applied:</label>
                     <span>{new Date(application.dateApplied).toLocaleDateString()}</span>

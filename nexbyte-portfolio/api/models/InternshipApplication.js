@@ -90,7 +90,18 @@ const InternshipApplicationSchema = new mongoose.Schema({
   internAccountCreatedAt: {
     type: Date,
     required: false
-  }
+  },
+  aiMatchScore: {
+    type: Number,
+    required: false
+  },
+  aiSummary: {
+    type: String,
+    required: false
+  },
+  aiExtractedSkills: [{
+    type: String
+  }]
 }, {
   timestamps: true
 });

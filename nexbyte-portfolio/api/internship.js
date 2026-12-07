@@ -7,6 +7,8 @@ const jwt = require('jsonwebtoken');
 const InternshipApplication = require('./models/InternshipApplication');
 const User = require('./models/User');
 const InternshipRole = require('./models/InternshipRole');
+const { getInternPackageById, resolveInternPromoCode } = require('./constants/internPackages');
+const { screenInternResume } = require('./utils/cvScreener');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const mailSender = require('./mailSender');
@@ -482,6 +484,207 @@ router.get('/applications', auth, admin, async (req, res) => {
   }
 });
 
+// POST intern onboarding request (Package selection + CV/Resume upload)
+router.post('/onboarding-request', auth, upload.single('resume'), async (req, res) => {
+  try {
+    if (!req.user || req.user.role !== 'intern') {
+      return res.status(403).json({ message: 'Only intern accounts can submit onboarding requests.' });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ message: 'Intern user not found.' });
+    }
+
+    if (user.internOnboardingStatus === 'approved') {
+      return res.status(400).json({ message: 'Your onboarding request is already approved.' });
+    }
+
+    const { packageId, education, experience, skills, coverLetter, track, promoCode } = req.body || {};
+    const pkg = getInternPackageById(packageId);
+    if (!pkg) {
+      return res.status(400).json({ message: 'Please select a valid internship package.' });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({ message: 'Please upload your CV / Resume in PDF format.' });
+    }
+
+    const promoResult = resolveInternPromoCode(promoCode, pkg.feeINR);
+    if (promoCode && String(promoCode).trim() && !promoResult.valid) {
+      return res.status(400).json({ message: `Invalid promo code "${promoCode}". Leave blank or enter a valid code.` });
+    }
+
+    let resume = null;
+    let resumeUrl = null;
+    let resumePublicId = null;
+    let resumeBlobPath = null;
+    const resumeOriginalName = req.file.originalname || 'resume.pdf';
+
+    try {
+      const blobUploaded = await uploadResumeToVercelBlob(req.file);
+      if (blobUploaded) {
+        resume = blobUploaded.pathname;
+        resumeUrl = blobUploaded.url;
+        resumeBlobPath = blobUploaded.pathname;
+      } else {
+        const uploaded = await uploadResumeToCloudinary(req.file);
+        if (uploaded) {
+          resume = uploaded.publicId;
+          resumePublicId = uploaded.publicId;
+          resumeUrl = uploaded.secureUrl;
+        } else {
+          resume = saveResumeToLocal(req.file);
+        }
+      }
+    } catch (e) {
+      console.warn('Onboarding resume upload failed; falling back to local storage.', e.message);
+      resume = saveResumeToLocal(req.file);
+    }
+
+    const chosenTrack = String(track || (Array.isArray(user.skills) && user.skills[0]) || 'Full-Stack Web Development').trim();
+    const normalizedSkills = String(skills || chosenTrack).trim();
+    const applicantName = user.name || [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.email;
+
+    const screening = await screenInternResume({
+      fileBuffer: req.file.buffer,
+      mimeType: req.file.mimetype,
+      chosenTrack,
+      packageTitle: `${pkg.title} (${pkg.durationLabel})`,
+      declaredSkills: normalizedSkills,
+      resumeName: resumeOriginalName,
+    });
+
+    const promoNote = promoResult.valid ? ` • Promo ${promoResult.code}: ${promoResult.discountLabel}` : '';
+    const notesText = `Selected Package: ${pkg.title} (${pkg.durationLabel} - ₹${promoResult.finalFeeINR}${promoNote})`;
+
+    let application = null;
+    if (user.internApplicationId) {
+      application = await InternshipApplication.findById(user.internApplicationId);
+    }
+
+    if (application) {
+      application.name = applicantName;
+      application.email = user.email;
+      application.phone = user.phone || 'Not provided';
+      application.role = `${pkg.title} (${pkg.durationLabel}) - ${chosenTrack}`;
+      application.education = String(education || application.education || 'Pursuing / Graduate').trim();
+      application.experience = String(experience || application.experience || 'Fresher').trim();
+      application.skills = normalizedSkills;
+      application.coverLetter = String(coverLetter || '').trim();
+      application.resume = resume;
+      application.resumeUrl = resumeUrl;
+      application.resumePublicId = resumePublicId;
+      application.resumeBlobPath = resumeBlobPath;
+      application.resumeOriginalName = resumeOriginalName;
+      application.status = 'new';
+      application.rejectionReason = '';
+      application.notes = notesText;
+      application.aiMatchScore = screening.aiMatchScore;
+      application.aiSummary = screening.aiSummary;
+      application.aiExtractedSkills = screening.aiExtractedSkills;
+      application.dateApplied = new Date();
+      await application.save();
+    } else {
+      application = await InternshipApplication.create({
+        name: applicantName,
+        email: user.email,
+        phone: user.phone || 'Not provided',
+        role: `${pkg.title} (${pkg.durationLabel}) - ${chosenTrack}`,
+        education: String(education || 'Pursuing / Graduate').trim(),
+        experience: String(experience || 'Fresher').trim(),
+        skills: normalizedSkills,
+        coverLetter: String(coverLetter || '').trim(),
+        resume,
+        resumeUrl,
+        resumePublicId,
+        resumeBlobPath,
+        resumeOriginalName,
+        status: 'new',
+        notes: notesText,
+        aiMatchScore: screening.aiMatchScore,
+        aiSummary: screening.aiSummary,
+        aiExtractedSkills: screening.aiExtractedSkills,
+        internUser: user._id,
+        internAccountCreatedAt: user.createdAt || new Date(),
+        dateApplied: new Date(),
+      });
+    }
+
+    const mergedSkills = Array.from(
+      new Set([
+        ...normalizedSkills.split(',').map((s) => s.trim()).filter(Boolean),
+        ...(screening.aiExtractedSkills || []),
+      ])
+    );
+
+    user.internPackage = pkg.id;
+    user.internPackageTitle = `${pkg.title} (${pkg.durationLabel})`;
+    user.internPackageDurationMonths = pkg.durationMonths;
+    user.internType = pkg.internType;
+    user.internFeeAmountInINR = promoResult.finalFeeINR;
+    user.internPromoCode = promoResult.valid ? promoResult.code : '';
+    user.internOnboardingStatus = 'pending_review';
+    user.internOnboardingSubmittedAt = new Date();
+    user.internOnboardingRejectionReason = '';
+    user.internResumeUrl = resumeUrl || resume || '';
+    user.internResumeName = resumeOriginalName;
+    user.internApplicationId = application._id;
+    user.aiMatchScore = screening.aiMatchScore;
+    user.aiSummary = screening.aiSummary;
+    user.aiExtractedSkills = screening.aiExtractedSkills || [];
+    if (mergedSkills.length > 0) {
+      user.skills = mergedSkills;
+    }
+    await user.save();
+
+    const adminEmail = process.env.ADMIN_EMAIL || process.env.EMAIL_USER || process.env.SMTP_USER || '';
+    if (adminEmail) {
+      await sendMailLogged({
+        type: 'intern_onboarding_admin',
+        to: adminEmail,
+        subject: `New Intern Onboarding Request: ${applicantName} (${pkg.title} • AI Match ${screening.aiMatchScore}%)`,
+        html: `
+          <p>An intern has submitted their package & CV for approval:</p>
+          <ul>
+            <li><strong>Name:</strong> ${applicantName}</li>
+            <li><strong>Email:</strong> ${user.email}</li>
+            <li><strong>Package:</strong> ${pkg.title} (${pkg.durationLabel} • ₹${promoResult.finalFeeINR}${promoNote})</li>
+            <li><strong>Track:</strong> ${chosenTrack}</li>
+            <li><strong>Resume:</strong> ${resumeOriginalName}</li>
+            <li><strong>AI Match Score:</strong> ${screening.aiMatchScore}%</li>
+            <li><strong>AI Summary:</strong> ${screening.aiSummary}</li>
+          </ul>
+          <p>Review and approve/reject this request in Admin → Internship Applications or Team Management.</p>
+        `,
+      });
+    }
+
+    await sendMailLogged({
+      type: 'intern_onboarding_received',
+      to: user.email,
+      subject: 'Internship Onboarding Request Received - NexByte',
+      html: `
+        <p>Hi ${applicantName},</p>
+        <p>We have received your internship package selection (<strong>${pkg.title} - ${pkg.durationLabel}</strong>) and CV (<strong>${resumeOriginalName}</strong>).</p>
+        <p>Our team is reviewing your request. Once approved, your Intern Panel will be unlocked for next steps.</p>
+        <p>Regards,<br/>NexByte Team</p>
+      `,
+    });
+
+    const safeUser = user.toObject();
+    delete safeUser.password;
+    return res.status(201).json({
+      message: 'Onboarding request submitted! Waiting for admin approval.',
+      user: safeUser,
+      applicationId: application._id,
+    });
+  } catch (error) {
+    console.error('Error submitting intern onboarding request:', error);
+    return res.status(400).json({ message: error.message || 'Failed to submit onboarding request.' });
+  }
+});
+
 // POST new application
 router.post('/applications', upload.single('resume'), async (req, res) => {
   try {
@@ -828,19 +1031,57 @@ router.put('/applications/:id/status', auth, admin, async (req, res) => {
             previewUrl: emailResult.previewUrl,
           });
         } else {
+          // Linked intern account (e.g., self-signup intern onboarding request)
+          const linkedIntern = await User.findById(application.internUser);
+          if (linkedIntern) {
+            const oneDayMs = 24 * 60 * 60 * 1000;
+            const durationDays = (Number(linkedIntern.internPackageDurationMonths) || 2) * 30;
+            const start = parseDateOrNull(internshipStartDate) || linkedIntern.internshipStartDate || new Date();
+            const end = parseDateOrNull(internshipEndDate) || linkedIntern.internshipEndDate || new Date(start.getTime() + durationDays * oneDayMs);
+            const acceptBy = parseDateOrNull(acceptanceDate) || linkedIntern.acceptanceDate || new Date(Date.now() + 2 * oneDayMs);
+
+            linkedIntern.internOnboardingStatus = 'approved';
+            linkedIntern.internOnboardingRejectionReason = '';
+            if (internType === 'stipend' || internType === 'free') {
+              linkedIntern.internType = internType;
+            }
+            linkedIntern.internshipStartDate = start;
+            linkedIntern.internshipEndDate = end;
+            linkedIntern.acceptanceDate = acceptBy;
+            if (!linkedIntern.offerLetter) {
+              linkedIntern.offerLetter = generateOfferLetterHtml(linkedIntern.email, start, end, acceptBy);
+            }
+            if (Number(linkedIntern.internFeeAmountInINR) === 0) {
+              linkedIntern.internFeeStatus = 'paid';
+              linkedIntern.internPaymentStatus = 'paid';
+              linkedIntern.internFeePaidAt = linkedIntern.internFeePaidAt || new Date();
+            }
+            linkedIntern.offerStatus = linkedIntern.offerStatus || 'pending';
+            await linkedIntern.save();
+          }
+
           await sendMailLogged({
             type: 'application_approved',
             to: updatedApplication.email,
-            subject: 'Your Internship Application is Approved - NexByte',
+            subject: 'Your Internship Request is Approved - NexByte',
             html: `
               <p>Dear ${updatedApplication.name},</p>
-              <p>Your application for <strong>${updatedApplication.role}</strong> has been approved.</p>
-              <p>Your intern account is already created. Please use your existing credentials to login. If you don’t remember your password, use the “Forgot Password” option.</p>
+              <p>Your onboarding request and CV for <strong>${updatedApplication.role}</strong> have been approved!</p>
+              <p>Please log in to your Intern Panel to review your offer letter / complete next steps and unlock your dashboard.</p>
               <p>Regards,<br/>NexByte Team</p>
             `,
           });
         }
       } else if (status === 'rejected') {
+        if (application.internUser) {
+          await User.findByIdAndUpdate(application.internUser, {
+            $set: {
+              internOnboardingStatus: 'rejected',
+              internOnboardingRejectionReason:
+                updatedApplication.rejectionReason || 'Your request was not approved. Please review your details and resubmit.',
+            },
+          });
+        }
         await sendMailLogged({
           type: 'application_rejected',
           to: updatedApplication.email,

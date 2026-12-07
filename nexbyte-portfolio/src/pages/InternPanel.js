@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import CertificateResultCard from '../components/CertificateResultCard';
+import { INTERN_PACKAGES } from '../constants/internPackages';
 
 const InternPanel = () => {
   const { user, isIntern, loading: authLoading } = useAuth();
@@ -59,6 +60,14 @@ const InternPanel = () => {
   const [paperFiles, setPaperFiles] = useState({});
   const [submissionNotes, setSubmissionNotes] = useState({});
   const [submittingTopicId, setSubmittingTopicId] = useState(null);
+  const [selectedPackageId, setSelectedPackageId] = useState('core_2m');
+  const [resumeFile, setResumeFile] = useState(null);
+  const [onboardingEducation, setOnboardingEducation] = useState('');
+  const [onboardingExperience, setOnboardingExperience] = useState('Fresher');
+  const [onboardingSkills, setOnboardingSkills] = useState('');
+  const [onboardingCoverLetter, setOnboardingCoverLetter] = useState('');
+  const [onboardingPromoCode, setOnboardingPromoCode] = useState('');
+  const [onboardingSubmitting, setOnboardingSubmitting] = useState(false);
   const [settings, setSettings] = useState({
     emailNotifications: true,
     pushNotifications: false,
@@ -133,9 +142,16 @@ const InternPanel = () => {
         if (profileData.settings) {
           setSettings(prev => ({ ...prev, ...profileData.settings }));
         }
+        if (profileData.internPackage) {
+          setSelectedPackageId(profileData.internPackage);
+        }
+        if (loadedSkills.length > 0) {
+          setOnboardingSkills(prev => prev || loadedSkills.join(', '));
+        }
       }
 
-      if (profileData && profileData.offerStatus !== 'accepted' && profileData.internFeeStatus !== 'paid') {
+      const onboardingLocked = Boolean(profileData?.internOnboardingStatus && profileData.internOnboardingStatus !== 'approved');
+      if (profileData && (onboardingLocked || (profileData.offerStatus !== 'accepted' && profileData.internFeeStatus !== 'paid'))) {
         setTasks([]);
         setDiaryEntries([]);
         setReports([]);
@@ -845,8 +861,309 @@ const InternPanel = () => {
     );
   }
 
+  const handleResumeFileChange = (e) => {
+    const file = e.target.files && e.target.files[0] ? e.target.files[0] : null;
+    if (!file) {
+      setResumeFile(null);
+      return;
+    }
+
+    const isPdf =
+      file.type === 'application/pdf' ||
+      (typeof file.name === 'string' && file.name.toLowerCase().endsWith('.pdf'));
+
+    if (!isPdf) {
+      toast.error('Only PDF files are allowed for CV / Resume upload.');
+      e.target.value = '';
+      setResumeFile(null);
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('CV / Resume file must be under 5MB.');
+      e.target.value = '';
+      setResumeFile(null);
+      return;
+    }
+
+    setResumeFile(file);
+  };
+
+  const handleSubmitOnboardingRequest = async (e) => {
+    e.preventDefault();
+    const token = localStorage.getItem('token');
+    if (!token) {
+      toast.error('Please login again.');
+      return;
+    }
+    if (!selectedPackageId) {
+      toast.error('Please select an internship package first.');
+      return;
+    }
+    if (!resumeFile) {
+      toast.error('Please upload your CV / Resume (PDF).');
+      return;
+    }
+
+    setOnboardingSubmitting(true);
+    try {
+      const formData = new FormData();
+      formData.append('packageId', selectedPackageId);
+      formData.append('resume', resumeFile);
+      formData.append('education', onboardingEducation);
+      formData.append('experience', onboardingExperience);
+      formData.append('skills', onboardingSkills);
+      formData.append('coverLetter', onboardingCoverLetter);
+      if (onboardingPromoCode.trim()) {
+        formData.append('promoCode', onboardingPromoCode.trim().toUpperCase());
+      }
+
+      const res = await fetch('/api/internship/onboarding-request', {
+        method: 'POST',
+        headers: {
+          'x-auth-token': token,
+        },
+        body: formData,
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to submit onboarding request.');
+      }
+
+      toast.success(data.message || 'Onboarding request submitted! Waiting for admin approval.');
+      setResumeFile(null);
+      await fetchInternData();
+    } catch (err) {
+      console.error('Onboarding submission error:', err);
+      toast.error(err.message || 'Failed to submit onboarding request.');
+    } finally {
+      setOnboardingSubmitting(false);
+    }
+  };
+
   if (error) {
     return <div className="intern-panel-error">Error: {error}</div>;
+  }
+
+  if (profile && profile.internOnboardingStatus && profile.internOnboardingStatus !== 'approved') {
+    const selectedPkg = INTERN_PACKAGES.find((p) => p.id === selectedPackageId) || INTERN_PACKAGES[1];
+
+    if (profile.internOnboardingStatus === 'pending_review') {
+      return (
+        <div className="intern-panel-container">
+          <ToastContainer position="top-right" autoClose={5000} />
+          <div className="onboarding-gate-wrapper">
+            <div className="onboarding-gate-card pending-review-card">
+              <div className="gate-lock-badge pending">
+                <i className="fas fa-hourglass-half"></i>
+                <span>Pending Admin Approval</span>
+              </div>
+              <h2>Your Intern Onboarding Request Is Under Review</h2>
+              <p className="gate-subtitle">
+                All Intern Panel modules (Tasks, Micro-Projects, Diary, Resources, Certificates) remain locked until an admin reviews and approves your package and CV.
+              </p>
+
+              <div className="pending-summary-grid">
+                <div className="pending-summary-item">
+                  <span>Selected Package</span>
+                  <strong>{profile.internPackageTitle || 'Selected Package'}</strong>
+                </div>
+                <div className="pending-summary-item">
+                  <span>Package Fee</span>
+                  <strong>₹{profile.internFeeAmountInINR ?? 600} INR</strong>
+                </div>
+                <div className="pending-summary-item">
+                  <span>Uploaded CV / Resume</span>
+                  <strong>{profile.internResumeName || 'Resume.pdf'}</strong>
+                </div>
+                <div className="pending-summary-item">
+                  <span>Submitted On</span>
+                  <strong>
+                    {profile.internOnboardingSubmittedAt
+                      ? new Date(profile.internOnboardingSubmittedAt).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : 'Recently'}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="gate-locked-preview">
+                <span><i className="fas fa-lock"></i> Tasks & Sprints</span>
+                <span><i className="fas fa-lock"></i> Micro-Projects</span>
+                <span><i className="fas fa-lock"></i> Daily Diary</span>
+                <span><i className="fas fa-lock"></i> Resources & Meetings</span>
+                <span><i className="fas fa-lock"></i> Certificates</span>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={fetchInternData}
+                style={{ marginTop: '20px' }}
+              >
+                <i className="fas fa-sync-alt"></i> Check Approval Status
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="intern-panel-container">
+        <ToastContainer position="top-right" autoClose={5000} />
+        <div className="onboarding-gate-wrapper">
+          <div className="onboarding-gate-card">
+            <div className="gate-lock-badge">
+              <i className="fas fa-lock"></i>
+              <span>Intern Panel Locked</span>
+            </div>
+            <h2>Complete Internship Onboarding to Request Access</h2>
+            <p className="gate-subtitle">
+              Choose your internship package, upload your CV / Resume (PDF), and send an onboarding request. Nothing in the Intern Panel will unlock until your request is submitted and approved.
+            </p>
+
+            {profile.internOnboardingStatus === 'rejected' && (
+              <div className="gate-rejection-alert">
+                <strong>Previous Request Not Approved:</strong>{' '}
+                {profile.internOnboardingRejectionReason || 'Please update your package or CV and submit again.'}
+              </div>
+            )}
+
+            <div className="onboarding-steps-bar">
+              <div className={`step-pill ${selectedPackageId ? 'done' : 'active'}`}>1. Choose Package</div>
+              <div className={`step-pill ${resumeFile ? 'done' : 'active'}`}>2. Upload CV / Resume</div>
+              <div className="step-pill">3. Send Request & Wait for Approval</div>
+            </div>
+
+            <form onSubmit={handleSubmitOnboardingRequest} className="onboarding-form">
+              <div className="onboarding-section-label">Step 1: Select Internship Package</div>
+              <div className="package-grid">
+                {INTERN_PACKAGES.map((pkg) => {
+                  const isSelected = selectedPackageId === pkg.id;
+                  return (
+                    <button
+                      type="button"
+                      key={pkg.id}
+                      className={`package-card ${isSelected ? 'selected' : ''}`}
+                      onClick={() => setSelectedPackageId(pkg.id)}
+                    >
+                      <div className="package-card-top">
+                        <span className="package-badge">{pkg.badge}</span>
+                        <span className="package-price">₹{pkg.feeINR}</span>
+                      </div>
+                      <h3>{pkg.title}</h3>
+                      <div className="package-duration">{pkg.durationLabel}</div>
+                      <p className="package-desc">{pkg.description}</p>
+                      <ul className="package-features">
+                        {pkg.features.map((feat, idx) => (
+                          <li key={idx}>
+                            <i className="fas fa-check"></i> {feat}
+                          </li>
+                        ))}
+                      </ul>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="onboarding-section-label">Step 2: Upload Your CV / Resume (PDF, Max 5MB)</div>
+              <div className="cv-upload-box">
+                <input
+                  id="intern-cv-upload"
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  onChange={handleResumeFileChange}
+                  required
+                />
+                <div className="cv-upload-hint">
+                  {resumeFile ? (
+                    <span className="cv-selected">
+                      <i className="fas fa-file-pdf"></i> Selected: <strong>{resumeFile.name}</strong> ({(resumeFile.size / 1024).toFixed(0)} KB)
+                    </span>
+                  ) : (
+                    <span>Upload your latest resume in PDF format (required before sending request).</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="onboarding-details-grid">
+                <div className="form-group">
+                  <label>Education / College</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. B.Tech CSE, 3rd Year"
+                    value={onboardingEducation}
+                    onChange={(e) => setOnboardingEducation(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Experience Level</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Fresher / 1 project"
+                    value={onboardingExperience}
+                    onChange={(e) => setOnboardingExperience(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="onboarding-details-grid" style={{ marginTop: '12px' }}>
+                <div className="form-group">
+                  <label>Skills & Track</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. React, Node.js, Python, UI/UX"
+                    value={onboardingSkills}
+                    onChange={(e) => setOnboardingSkills(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Promo / Scholarship Code (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. NEXBYTE50 or NEXBYTEFREE"
+                    value={onboardingPromoCode}
+                    onChange={(e) => setOnboardingPromoCode(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="form-group" style={{ marginTop: '12px' }}>
+                <label>Short Note / Goals (Optional)</label>
+                <textarea
+                  rows="3"
+                  placeholder="Tell us what you want to build or learn during this internship..."
+                  value={onboardingCoverLetter}
+                  onChange={(e) => setOnboardingCoverLetter(e.target.value)}
+                />
+              </div>
+
+              <div className="onboarding-submit-row">
+                <div className="selected-pkg-summary">
+                  Selected: <strong>{selectedPkg.title} ({selectedPkg.durationLabel})</strong> • Fee: <strong>₹{selectedPkg.feeINR} INR</strong>
+                </div>
+                <button
+                  type="submit"
+                  className="btn btn-success"
+                  disabled={onboardingSubmitting || !resumeFile}
+                >
+                  <i className="fas fa-paper-plane"></i>{' '}
+                  {onboardingSubmitting ? 'Submitting Request...' : 'Send Onboarding Request'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (profile && profile.offerStatus !== 'accepted' && profile.internFeeStatus !== 'paid') {

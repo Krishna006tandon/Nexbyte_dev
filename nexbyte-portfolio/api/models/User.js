@@ -31,6 +31,26 @@ const userSchema = new mongoose.Schema({
   acceptanceDate: { type: Date },
   internType: { type: String, enum: ['free', 'stipend'], default: 'free' },
 
+  // Intern self-signup onboarding (package selection + CV upload + admin approval)
+  internPackage: { type: String, trim: true },
+  internPackageTitle: { type: String, trim: true },
+  internPackageDurationMonths: { type: Number },
+  internOnboardingStatus: {
+    type: String,
+    enum: ['not_submitted', 'pending_review', 'approved', 'rejected'],
+    default: 'approved',
+    index: true,
+  },
+  internOnboardingSubmittedAt: { type: Date },
+  internOnboardingRejectionReason: { type: String, trim: true },
+  internResumeUrl: { type: String, trim: true },
+  internResumeName: { type: String, trim: true },
+  internApplicationId: { type: mongoose.Schema.Types.ObjectId, ref: 'InternshipApplication' },
+  internPromoCode: { type: String, trim: true },
+  aiMatchScore: { type: Number },
+  aiSummary: { type: String, trim: true },
+  aiExtractedSkills: [{ type: String }],
+
   // Track current internship & certificate status
   internshipStatus: { 
     type: String, 

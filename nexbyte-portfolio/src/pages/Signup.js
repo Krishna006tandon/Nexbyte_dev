@@ -1,12 +1,15 @@
 import React, { useState, useContext } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import { FaUserTie, FaGraduationCap, FaLock, FaEnvelope, FaUser, FaBuilding, FaPhone, FaLaptopCode, FaCheckCircle } from 'react-icons/fa';
 import '../components/Form.css';
 import './Auth.css';
 
 const Signup = () => {
-  const [accountType, setAccountType] = useState('client'); // 'client' or 'intern'
+  const location = useLocation();
+  const prefillClient = location.state?.prefillClient || null;
+
+  const [accountType, setAccountType] = useState(prefillClient ? 'client' : 'client'); // 'client' or 'intern'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -14,7 +17,7 @@ const Signup = () => {
   const [companyName, setCompanyName] = useState('');
   const [phone, setPhone] = useState('');
   const [track, setTrack] = useState('Full-Stack Web Development');
-  const [projectGoal, setProjectGoal] = useState('Custom Web Application');
+  const [projectGoal, setProjectGoal] = useState(prefillClient?.projectGoal || 'Custom Web Application');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -51,7 +54,9 @@ const Signup = () => {
         ...(accountType === 'client' && {
           companyName: companyName || name,
           projectName: projectGoal,
-          projectRequirements: `New client account for ${projectGoal}`
+          projectType: prefillClient?.projectType || projectGoal,
+          totalBudget: prefillClient?.totalBudget || 0,
+          projectRequirements: prefillClient?.projectRequirements || `New client account for ${projectGoal}`
         }),
         ...(accountType === 'intern' && {
           domain: track,
@@ -106,6 +111,11 @@ const Signup = () => {
           <span className="auth-badge">Join NexByte Core</span>
           <h1>Create Your Account</h1>
           <p className="auth-subtitle">Select your account purpose to get a customized experience</p>
+          {prefillClient && accountType === 'client' && (
+            <div style={{ marginTop: '10px', padding: '10px 14px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.14)', border: '1px solid rgba(56, 189, 248, 0.35)', color: '#7dd3fc', fontSize: '0.88rem' }}>
+              Quote Pre-filled ({prefillClient.projectType} • {prefillClient.estimateLabel}) — complete signup to view your initialized project in Client Panel!
+            </div>
+          )}
         </div>
 
         {/* Role Toggle Selector */}

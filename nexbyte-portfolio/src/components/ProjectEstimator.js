@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   FaGlobe,
   FaMobileAlt,
@@ -51,6 +52,7 @@ const TIMELINES = [
 ];
 
 export default function ProjectEstimator() {
+  const navigate = useNavigate();
   const [selectedType, setSelectedType] = useState('webapp');
   const [selectedScope, setSelectedScope] = useState('growth');
   const [selectedAddons, setSelectedAddons] = useState(['auth', 'admin']);
@@ -104,6 +106,8 @@ export default function ProjectEstimator() {
       days: scopeObj.days,
       minINR: minINR.toLocaleString('en-IN'),
       maxINR: maxINR.toLocaleString('en-IN'),
+      minINRNum: minINR,
+      maxINRNum: maxINR,
       minUSD: minUSD.toLocaleString('en-US'),
       maxUSD: maxUSD.toLocaleString('en-US'),
       addonsCount: selectedAddons.length
@@ -127,6 +131,37 @@ export default function ProjectEstimator() {
 
     const encoded = encodeURIComponent(text);
     window.open(`https://wa.me/919175603240?text=${encoded}`, '_blank');
+  };
+
+  const handleCreateClientWithQuote = () => {
+    const addonNames = selectedAddons
+      .map(id => ADDONS.find(a => a.id === id)?.label)
+      .filter(Boolean)
+      .join(', ');
+
+    const goalMap = {
+      webapp: 'Custom Web Application',
+      mobile: 'Mobile App (iOS/Android)',
+      ecommerce: 'E-Commerce Platform',
+      ai: 'AI Integration & Automation',
+      landing: 'High-Performance Business Website',
+    };
+
+    const avgBudget = Math.round(((estimate.minINRNum || 0) + (estimate.maxINRNum || 0)) / 2) || 25000;
+    const summary = `Project Type: ${estimate.typeTitle}\nScope: ${estimate.scopeLabel}\nFeatures: ${addonNames || 'Standard Setup'}\nTimeline: ${estimate.timelineLabel}\nEstimated Budget: ₹${estimate.minINR} - ₹${estimate.maxINR}`;
+
+    navigate('/signup', {
+      state: {
+        prefillClient: {
+          accountType: 'client',
+          projectGoal: goalMap[selectedType] || 'Custom Web Application',
+          projectType: estimate.typeTitle,
+          totalBudget: avgBudget,
+          projectRequirements: summary,
+          estimateLabel: `₹${estimate.minINR} - ₹${estimate.maxINR}`,
+        },
+      },
+    });
   };
 
   // Submit Proposal via Email API
@@ -153,6 +188,7 @@ export default function ProjectEstimator() {
           urgency: estimate.timelineLabel,
           estimateRangeINR: `₹${estimate.minINR} - ₹${estimate.maxINR}`,
           estimateRangeUSD: `$${estimate.minUSD} - $${estimate.maxUSD}`,
+          estimatedBudgetINR: Math.round((estimate.minINRNum + estimate.maxINRNum) / 2),
           notes: clientNotes
         })
       });
@@ -338,6 +374,14 @@ export default function ProjectEstimator() {
                   onClick={() => setShowEmailModal(true)}
                 >
                   <FaEnvelope /> Email Me Official Proposal
+                </button>
+                <button
+                  type="button"
+                  className="btn-email-quote"
+                  style={{ background: 'linear-gradient(135deg, #2563eb, #0284c7)', color: '#fff', border: 'none' }}
+                  onClick={handleCreateClientWithQuote}
+                >
+                  <FaCalculator /> Save Quote & Create Client Account
                 </button>
               </div>
             </div>

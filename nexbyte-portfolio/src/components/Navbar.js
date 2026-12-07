@@ -1,5 +1,6 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
+import { FaBell } from 'react-icons/fa';
 import { AuthContext } from '../context/AuthContext';
 import './Navbar.css';
 
@@ -16,9 +17,44 @@ const Navbar = () => {
     logout,
   } = useContext(AuthContext);
   const [isNavCollapsed, setIsNavCollapsed] = useState(true);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
   const navigate = useNavigate();
   const handleNavCollapse = () => setIsNavCollapsed(!isNavCollapsed);
-  const closeNav = () => setIsNavCollapsed(true);
+  const closeNav = () => {
+    setIsNavCollapsed(true);
+    setNotifOpen(false);
+  };
+
+  const loggedIn = Boolean(user || isAdmin || isClient || isIntern);
+
+  useEffect(() => {
+    if (!loggedIn) {
+      setNotifications([]);
+      return;
+    }
+    let active = true;
+    const fetchNotifs = async () => {
+      try {
+        const token = localStorage.getItem('token');
+        if (!token) return;
+        const res = await fetch('/api/user/notifications', {
+          headers: { 'x-auth-token': token },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active && Array.isArray(data?.items)) {
+          setNotifications(data.items);
+        }
+      } catch (e) {
+        // Silent fallback
+      }
+    };
+    fetchNotifs();
+    return () => {
+      active = false;
+    };
+  }, [loggedIn, user?.role]);
 
   const handleLogout = () => {
     if (typeof logout === 'function') {
@@ -31,10 +67,9 @@ const Navbar = () => {
       setUser?.(null);
     }
     setIsNavCollapsed(true);
+    setNotifOpen(false);
     navigate('/');
   };
-
-  const loggedIn = Boolean(user || isAdmin || isClient || isIntern);
 
   return (
     <header className="header">
@@ -54,6 +89,43 @@ const Navbar = () => {
 
           {loggedIn ? (
             <>
+              <div className="nav-notif-wrapper">
+                <button
+                  type="button"
+                  className="nav-notif-btn"
+                  aria-label="Notifications"
+                  onClick={() => setNotifOpen((prev) => !prev)}
+                >
+                  <FaBell />
+                  {notifications.length > 0 && (
+                    <span className="nav-notif-badge">{notifications.length}</span>
+                  )}
+                </button>
+                {notifOpen && (
+                  <div className="nav-notif-dropdown">
+                    <div className="nav-notif-header">Notifications</div>
+                    {notifications.length > 0 ? (
+                      notifications.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          className="nav-notif-item"
+                          onClick={() => {
+                            setNotifOpen(false);
+                            setIsNavCollapsed(true);
+                            if (n.link) navigate(n.link);
+                          }}
+                        >
+                          <strong>{n.title}</strong>
+                          <span>{n.message}</span>
+                        </button>
+                      ))
+                    ) : (
+                      <div className="nav-notif-empty">You are all caught up!</div>
+                    )}
+                  </div>
+                )}
+              </div>
               <NavLink className="nav-link" to="/profile" onClick={closeNav}>Profile</NavLink>
               <button className="nav-link nav-link-button" onClick={handleLogout}>Logout</button>
             </>

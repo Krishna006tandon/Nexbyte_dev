@@ -38,6 +38,7 @@ const PresentationTopic = require('./models/PresentationTopic');
 const InternOfWeek = require('./models/InternOfWeek');
 const MicroProject = require('./models/MicroProject');
 const { encryptCertificateData, decryptCertificateData } = require('./utils/certificateCrypto');
+const { isInternOnboardingApproved, isInternPanelUnlocked, getInternLockMessage } = require('./utils/internAccess');
 const internshipRoutes = require('./internship');
 const mailSender = require('./mailSender');
 const nexbyteCertificateRoutes = require('./routes/nexbyteCertificateRoutes');
@@ -348,6 +349,10 @@ app.get('/api/intern-of-week/current', auth, async (req, res) => {
 app.get('/api/intern-of-week/me', auth, async (req, res) => {
   try {
     if (req.user.role !== 'intern') return res.status(403).json({ message: 'Access denied' });
+    const internUser = await User.findById(req.user.id).select('role offerStatus internFeeStatus internOnboardingStatus');
+    if (!isInternPanelUnlocked(internUser)) {
+      return res.status(403).json({ message: getInternLockMessage(internUser) });
+    }
     const totalSelectionsForMe = await InternOfWeek.countDocuments({ intern: req.user.id });
     return res.json({ totalSelectionsForMe });
   } catch (err) {
@@ -526,6 +531,10 @@ app.delete('/api/admin/microprojects/:id', auth, admin, async (req, res) => {
 app.get('/api/intern/microprojects', auth, async (req, res) => {
   try {
     if (req.user.role !== 'intern') return res.status(403).json({ message: 'Access denied' });
+    const internUser = await User.findById(req.user.id).select('role offerStatus internFeeStatus internOnboardingStatus');
+    if (!isInternPanelUnlocked(internUser)) {
+      return res.status(403).json({ message: getInternLockMessage(internUser) });
+    }
 
     const items = await MicroProject.find({ assignedInterns: req.user.id })
       .sort({ createdAt: -1 })
@@ -562,7 +571,9 @@ app.post('/api/contact', [
       name,
       email,
       mobile,
-      message
+      message,
+      leadType: 'inquiry',
+      leadStatus: 'new'
     });
 
     await newContact.save();
@@ -580,6 +591,131 @@ app.get('/api/contacts', auth, admin, async (req, res) => {
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   GET api/admin/leads
+// @desc    Get all CRM leads (inquiries, call bookings, quote requests)
+// @access  Private (admin)
+app.get('/api/admin/leads', auth, admin, async (req, res) => {
+  try {
+    const leads = await Contact.find().sort({ date: -1 }).lean();
+    res.json(leads);
+  } catch (err) {
+    console.error('Error fetching leads:', err);
+    res.status(500).json({ message: 'Failed to fetch leads' });
+  }
+});
+
+// @route   PATCH api/admin/leads/:id
+// @desc    Update lead status or admin notes
+// @access  Private (admin)
+app.patch('/api/admin/leads/:id', auth, admin, async (req, res) => {
+  try {
+    const { leadStatus, adminNotes } = req.body || {};
+    const lead = await Contact.findById(req.params.id);
+    if (!lead) return res.status(404).json({ message: 'Lead not found' });
+
+    const allowedStatuses = ['new', 'call_booked', 'proposal_sent', 'converted', 'closed'];
+    if (leadStatus && !allowedStatuses.includes(leadStatus)) {
+      return res.status(400).json({ message: 'Invalid lead status' });
+    }
+    if (leadStatus) lead.leadStatus = leadStatus;
+    if (typeof adminNotes === 'string') lead.adminNotes = adminNotes;
+
+    await lead.save();
+    res.json(lead);
+  } catch (err) {
+    console.error('Error updating lead:', err);
+    res.status(500).json({ message: 'Failed to update lead' });
+  }
+});
+
+// @route   POST api/admin/leads/:id/convert-to-client
+// @desc    Convert a lead into a Client + Project with 1 click
+// @access  Private (admin)
+app.post('/api/admin/leads/:id/convert-to-client', auth, admin, async (req, res) => {
+  try {
+    const lead = await Contact.findById(req.params.id);
+    if (!lead) return res.status(404).json({ message: 'Lead not found' });
+
+    const normalizedEmail = String(lead.email || '').toLowerCase().trim();
+    let clientDoc = await Client.findOne({ email: normalizedEmail });
+    let tempPassword = null;
+
+    const projectTitle =
+      lead.metadata?.projectType ||
+      lead.metadata?.topic ||
+      `${lead.name} - NexByte Project`;
+    const budgetEstimate = Number(lead.metadata?.estimatedBudgetINR) || 0;
+    const deadline = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+    if (!clientDoc) {
+      tempPassword = crypto.randomBytes(6).toString('base64url').slice(0, 10);
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash(tempPassword, salt);
+
+      clientDoc = new Client({
+        clientName: lead.name,
+        contactPerson: lead.name,
+        email: normalizedEmail,
+        password: hashedPassword,
+        phone: lead.mobile || '',
+        projectName: projectTitle,
+        projectType: lead.metadata?.projectType || 'Custom Software',
+        projectRequirements: lead.message,
+        projectDeadline: deadline,
+        totalBudget: budgetEstimate,
+        milestone: 'Planning',
+        milestoneHistory: [{ milestone: 'Planning', date: new Date() }],
+      });
+      await clientDoc.save();
+    }
+
+    const project = await Project.create({
+      projectName: projectTitle,
+      projectType: lead.metadata?.projectType || 'Custom Software',
+      projectDescription: lead.message,
+      projectRequirements: lead.message,
+      totalBudget: budgetEstimate,
+      projectDeadline: deadline,
+      clientType: 'client',
+      associatedClient: clientDoc._id,
+      status: 'pending',
+      milestone: 'Planning',
+      milestoneHistory: [{ milestone: 'Planning', date: new Date() }],
+    });
+
+    lead.leadStatus = 'converted';
+    lead.convertedClientId = clientDoc._id;
+    await lead.save();
+
+    if (tempPassword) {
+      sendMailSafe({
+        from: getFromAddress('NexByte Client Portal'),
+        to: normalizedEmail,
+        subject: `Welcome to NexByte Client Portal – ${projectTitle}`,
+        html: `
+          <p>Hi ${lead.name},</p>
+          <p>Your NexByte Client Portal account and project (<strong>${projectTitle}</strong>) are ready!</p>
+          <p><strong>Email:</strong> ${normalizedEmail}<br/><strong>Temporary Password:</strong> ${tempPassword}</p>
+          <p>Log in at our Client Portal to track milestones, review SRS, and manage billing.</p>
+        `,
+      }, 'lead-converted-client').catch(() => {});
+    }
+
+    res.json({
+      message: tempPassword
+        ? 'Lead converted to new Client & Project!'
+        : 'New Project created for existing Client!',
+      lead,
+      clientId: clientDoc._id,
+      projectId: project._id,
+      tempPassword,
+    });
+  } catch (err) {
+    console.error('Error converting lead to client:', err);
+    res.status(500).json({ message: 'Failed to convert lead to client' });
   }
 });
 
@@ -1350,7 +1486,10 @@ app.post('/api/register', async (req, res) => {
     track,
     domain,
     projectName,
-    projectRequirements
+    projectType,
+    projectRequirements,
+    totalBudget,
+    projectDeadline
   } = req.body;
 
   if (!name || !email || !password) {
@@ -1375,6 +1514,12 @@ app.post('/api/register', async (req, res) => {
     let registeredRole = 'member';
 
     if (selectedRole === 'client') {
+      const parsedBudget = Number(totalBudget) || 0;
+      const resolvedProjectName = projectName ? projectName.trim() : 'Digital Transformation Project';
+      const resolvedProjectType = projectType ? projectType.trim() : resolvedProjectName;
+      const resolvedReqs = projectRequirements ? projectRequirements.trim() : 'Registered via Client Portal.';
+      const resolvedDeadline = projectDeadline ? new Date(projectDeadline) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
       // Create Client document so client portal functions immediately
       const client = new Client({
         clientName: (companyName && companyName.trim()) || name.trim(),
@@ -1382,13 +1527,32 @@ app.post('/api/register', async (req, res) => {
         email: normalizedEmail,
         password: hashedPassword,
         phone: phone ? phone.trim() : '',
-        projectName: projectName ? projectName.trim() : 'Digital Transformation Project',
-        projectRequirements: projectRequirements ? projectRequirements.trim() : 'Registered via Client Portal.',
+        projectName: resolvedProjectName,
+        projectType: resolvedProjectType,
+        projectRequirements: resolvedReqs,
+        projectDeadline: resolvedDeadline,
+        totalBudget: parsedBudget,
         milestone: 'Planning',
         milestoneHistory: [{ milestone: 'Planning', date: new Date() }]
       });
 
       await client.save();
+
+      // Auto-create initial Project document so ClientPanel shows their project immediately
+      await Project.create({
+        projectName: resolvedProjectName,
+        projectType: resolvedProjectType,
+        projectDescription: resolvedReqs,
+        projectRequirements: resolvedReqs,
+        totalBudget: parsedBudget,
+        projectDeadline: resolvedDeadline,
+        clientType: 'client',
+        associatedClient: client._id,
+        status: 'pending',
+        milestone: 'Planning',
+        milestoneHistory: [{ milestone: 'Planning', date: new Date() }],
+      });
+
       tokenPayload = {
         user: {
           id: client._id.toString(),
@@ -1410,13 +1574,10 @@ app.post('/api/register', async (req, res) => {
         password: hashedPassword,
         role: 'intern',
         internType: 'free',
-        internshipStatus: 'in_progress',
-        internFeeStatus: 'paid', // Active so they can immediately access task dashboard
-        offerStatus: 'accepted',
-        offerAcceptedDate: new Date(),
-        acceptanceDate: new Date(),
-        internshipStartDate: new Date(),
-        internshipEndDate: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000), // 60 days
+        internshipStatus: 'not_started',
+        internFeeStatus: 'unpaid',
+        offerStatus: 'pending',
+        internOnboardingStatus: 'not_submitted',
         phone: phone ? phone.trim() : '',
         skills: [chosenTrack]
       });
@@ -1493,7 +1654,10 @@ app.post('/api/schedule-call', async (req, res) => {
       name: name.trim(),
       email: email.toLowerCase().trim(),
       mobile: (phone && phone.trim()) || '0000000000',
-      message: bookingSummary
+      message: bookingSummary,
+      leadType: 'call_booking',
+      leadStatus: 'call_booked',
+      metadata: { date, timeSlot, topic: topic || 'General Tech Consultation', notes: notes || '' }
     });
     await contactEntry.save();
 
@@ -1555,7 +1719,7 @@ app.post('/api/schedule-call', async (req, res) => {
 // @desc    Submit an instant project estimator quote request
 // @access  Public
 app.post('/api/quote-request', async (req, res) => {
-  const { name, email, phone, projectType, scope, features, urgency, estimateRangeINR, estimateRangeUSD, notes } = req.body;
+  const { name, email, phone, projectType, scope, features, urgency, estimateRangeINR, estimateRangeUSD, estimatedBudgetINR, notes } = req.body;
 
   if (!name || !email || !projectType) {
     return res.status(400).json({ message: 'Name, email, and project details are required.' });
@@ -1569,7 +1733,19 @@ app.post('/api/quote-request', async (req, res) => {
       name: name.trim(),
       email: email.toLowerCase().trim(),
       mobile: (phone && phone.trim()) || '0000000000',
-      message: summary
+      message: summary,
+      leadType: 'quote_request',
+      leadStatus: 'proposal_sent',
+      metadata: {
+        projectType,
+        scope: scope || 'Standard',
+        features: formattedFeatures,
+        urgency: urgency || 'Standard',
+        estimateRangeINR: estimateRangeINR || '',
+        estimateRangeUSD: estimateRangeUSD || '',
+        estimatedBudgetINR: Number(estimatedBudgetINR) || 0,
+        notes: notes || ''
+      }
     });
     await contactEntry.save();
 
@@ -1761,6 +1937,9 @@ app.patch('/api/users/:userId/intern-payment', auth, admin, async (req, res) => 
     intern.internPaymentStatus = status;
     intern.internFeeStatus = status;
     if (status === 'paid') {
+      if (intern.internOnboardingStatus && intern.internOnboardingStatus !== 'approved') {
+        return res.status(400).json({ message: 'Intern onboarding request and CV must be approved before marking fee as paid.' });
+      }
       intern.internPaymentPaidAt = new Date();
       intern.internPaymentReference = reference ? String(reference).trim() : intern.internPaymentReference;
       intern.internFeePaidAt = intern.internFeePaidAt || new Date();
@@ -1776,6 +1955,75 @@ app.patch('/api/users/:userId/intern-payment', auth, admin, async (req, res) => 
     return res.json(safe);
   } catch (err) {
     console.error('Error updating intern payment status:', err);
+    return res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   PATCH api/users/:userId/intern-onboarding
+// @desc    Approve or reject an intern's package + CV onboarding request
+// @access  Private (admin)
+app.patch('/api/users/:userId/intern-onboarding', auth, admin, async (req, res) => {
+  try {
+    const { status, rejectionReason, feeOverrideINR } = req.body || {};
+    if (!status || !['approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ message: "Invalid status. Use 'approved' or 'rejected'." });
+    }
+
+    const intern = await User.findById(req.params.userId);
+    if (!intern) return res.status(404).json({ message: 'User not found' });
+    if (intern.role !== 'intern') return res.status(400).json({ message: 'Target user is not an intern' });
+
+    if (status === 'approved') {
+      if (!intern.internPackage || !intern.internResumeName) {
+        return res.status(400).json({ message: 'Intern has not submitted package selection and CV/Resume yet.' });
+      }
+      const oneDayMs = 24 * 60 * 60 * 1000;
+      const durationDays = (Number(intern.internPackageDurationMonths) || 2) * 30;
+      const start = intern.internshipStartDate || new Date();
+      const end = intern.internshipEndDate || new Date(start.getTime() + durationDays * oneDayMs);
+      const acceptBy = intern.acceptanceDate || new Date(Date.now() + 2 * oneDayMs);
+
+      intern.internOnboardingStatus = 'approved';
+      intern.internOnboardingRejectionReason = '';
+      intern.internshipStartDate = start;
+      intern.internshipEndDate = end;
+      intern.acceptanceDate = acceptBy;
+      if (feeOverrideINR !== undefined && feeOverrideINR !== '' && !Number.isNaN(Number(feeOverrideINR))) {
+        const feeVal = Math.max(0, Number(feeOverrideINR));
+        intern.internFeeAmountInINR = feeVal;
+      }
+      if (Number(intern.internFeeAmountInINR) === 0) {
+        intern.internFeeStatus = 'paid';
+        intern.internPaymentStatus = 'paid';
+        intern.internFeePaidAt = intern.internFeePaidAt || new Date();
+      }
+      if (!intern.offerLetter) {
+        intern.offerLetter = generateOfferLetter(intern.email, start, end, acceptBy);
+      }
+      intern.offerStatus = intern.offerStatus || 'pending';
+    } else {
+      intern.internOnboardingStatus = 'rejected';
+      intern.internOnboardingRejectionReason = String(
+        rejectionReason || 'Onboarding request was not approved. Please review your package or CV and resubmit.'
+      ).trim();
+    }
+
+    await intern.save();
+
+    if (intern.internApplicationId) {
+      await InternshipApplication.findByIdAndUpdate(intern.internApplicationId, {
+        $set: {
+          status: status === 'approved' ? 'approved' : 'rejected',
+          ...(status === 'rejected' ? { rejectionReason: intern.internOnboardingRejectionReason } : {}),
+        },
+      }).catch(() => {});
+    }
+
+    const safe = intern.toObject();
+    delete safe.password;
+    return res.json(safe);
+  } catch (err) {
+    console.error('Error updating intern onboarding status:', err);
     return res.status(500).json({ message: 'Server error' });
   }
 });
@@ -1809,6 +2057,122 @@ app.get('/api/profile', auth, async (req, res) => {
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   GET api/user/notifications
+// @desc    Get role-aware live notifications for Navbar bell
+// @access  Private
+app.get('/api/user/notifications', auth, async (req, res) => {
+  try {
+    const items = [];
+    const role = req.user?.role;
+
+    if (role === 'admin') {
+      const [pendingOnboardingCount, openLeadsCount] = await Promise.all([
+        User.countDocuments({ role: 'intern', internOnboardingStatus: 'pending_review' }),
+        Contact.countDocuments({ leadStatus: { $in: ['new', 'call_booked', 'proposal_sent'] } }),
+      ]);
+      if (pendingOnboardingCount > 0) {
+        items.push({
+          id: 'admin-onboarding',
+          title: 'Pending Intern Onboarding',
+          message: `${pendingOnboardingCount} intern(s) waiting for package & CV approval.`,
+          link: '/admin/members',
+          type: 'warning',
+        });
+      }
+      if (openLeadsCount > 0) {
+        items.push({
+          id: 'admin-leads',
+          title: 'Active Leads & Bookings',
+          message: `${openLeadsCount} open lead(s) in Leads CRM.`,
+          link: '/admin/leads',
+          type: 'info',
+        });
+      }
+    } else if (role === 'client') {
+      const [unpaidBills, latestProject] = await Promise.all([
+        Bill.countDocuments({ client: req.user.id, status: { $ne: 'Paid' } }),
+        Project.findOne({ associatedClient: req.user.id }).sort({ updatedAt: -1 }).lean(),
+      ]);
+      if (unpaidBills > 0) {
+        items.push({
+          id: 'client-bills',
+          title: 'Pending Invoice(s)',
+          message: `You have ${unpaidBills} unpaid/pending bill(s) in Billing.`,
+          link: '/client-panel',
+          type: 'warning',
+        });
+      }
+      if (latestProject) {
+        items.push({
+          id: 'client-milestone',
+          title: `Project Stage: ${latestProject.milestone || 'Planning'}`,
+          message: `${latestProject.projectName} is currently in ${latestProject.milestone || 'Planning'}.`,
+          link: '/client-panel',
+          type: 'info',
+        });
+      }
+    } else if (role === 'intern') {
+      const internUser = await User.findById(req.user.id).select(
+        'internOnboardingStatus internFeeStatus offerStatus internOnboardingRejectionReason'
+      );
+      if (internUser) {
+        if (internUser.internOnboardingStatus === 'not_submitted') {
+          items.push({
+            id: 'intern-onboard',
+            title: 'Onboarding Required',
+            message: 'Select a package, upload your CV, and send your request to unlock the Intern Panel.',
+            link: '/intern-panel',
+            type: 'warning',
+          });
+        } else if (internUser.internOnboardingStatus === 'pending_review') {
+          items.push({
+            id: 'intern-review',
+            title: 'Request Under Review',
+            message: 'Admin is reviewing your package and CV submission.',
+            link: '/intern-panel',
+            type: 'info',
+          });
+        } else if (internUser.internOnboardingStatus === 'rejected') {
+          items.push({
+            id: 'intern-rejected',
+            title: 'Onboarding Needs Update',
+            message: internUser.internOnboardingRejectionReason || 'Please update your package/CV and resubmit.',
+            link: '/intern-panel',
+            type: 'warning',
+          });
+        } else if (!isInternPanelUnlocked(internUser)) {
+          items.push({
+            id: 'intern-fee',
+            title: 'Action Required to Unlock',
+            message: 'Your onboarding is approved! Complete fee payment or accept offer to unlock.',
+            link: '/intern-panel',
+            type: 'info',
+          });
+        } else {
+          const pendingTasks = await Task.countDocuments({
+            assignedTo: req.user.id,
+            status: { $in: ['pending', 'Pending', 'to do', 'todo', 'in-progress', 'In Progress'] },
+          });
+          if (pendingTasks > 0) {
+            items.push({
+              id: 'intern-tasks',
+              title: 'Active Tasks',
+              message: `You have ${pendingTasks} active/pending task(s) assigned.`,
+              link: '/intern-panel',
+              type: 'info',
+            });
+          }
+        }
+      }
+    }
+
+    return res.json({ items, unreadCount: items.length });
+  } catch (err) {
+    console.error('Error fetching navbar notifications:', err);
+    return res.status(500).json({ items: [], unreadCount: 0 });
   }
 });
 
@@ -2166,10 +2530,12 @@ app.get('/api/client/data', auth, client, async (req, res) => {
         contactPerson: client.contactPerson,
         email: client.email,
         project: client.projectName,
+        projectType: client.projectType || client.projectName,
+        projectRequirements: client.projectRequirements || '',
         status: 'In Progress',
         dueDate: client.projectDeadline,
         srsDocument: client.srsDocument,
-        totalBudget: client.totalBudget,
+        totalBudget: Number(client.totalBudget) || 0,
         billingAddress: client.billingAddress,
         gstNumber: client.gstNumber,
         paymentTerms: client.paymentTerms,
@@ -2179,6 +2545,131 @@ app.get('/api/client/data', auth, client, async (req, res) => {
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ message: 'Server. Please try again later' });
+  }
+});
+
+// @route   PUT api/client/project-brief
+// @desc    Update or create client's project brief
+// @access  Private (client)
+app.put('/api/client/project-brief', auth, client, async (req, res) => {
+  try {
+    const { projectName, projectType, projectRequirements, targetBudget, projectDeadline } = req.body || {};
+    const clientDoc = await Client.findById(req.user.id);
+    if (!clientDoc) {
+      return res.status(404).json({ message: 'Client not found' });
+    }
+
+    if (projectName && String(projectName).trim()) {
+      clientDoc.projectName = String(projectName).trim();
+    }
+    if (projectType && String(projectType).trim()) {
+      clientDoc.projectType = String(projectType).trim();
+    }
+    if (typeof projectRequirements === 'string') {
+      clientDoc.projectRequirements = projectRequirements.trim();
+    }
+    if (targetBudget !== undefined && targetBudget !== '' && !Number.isNaN(Number(targetBudget))) {
+      clientDoc.totalBudget = Number(targetBudget);
+    }
+    if (projectDeadline) {
+      const parsed = new Date(projectDeadline);
+      if (!Number.isNaN(parsed.getTime())) {
+        clientDoc.projectDeadline = parsed;
+      }
+    }
+    await clientDoc.save();
+
+    let project = await Project.findOne({ associatedClient: clientDoc._id }).sort({ createdAt: -1 });
+    if (project) {
+      project.projectName = clientDoc.projectName || project.projectName;
+      project.projectType = clientDoc.projectType || project.projectType;
+      project.projectDescription = clientDoc.projectRequirements || project.projectDescription;
+      project.projectRequirements = clientDoc.projectRequirements || project.projectRequirements;
+      if (targetBudget !== undefined && targetBudget !== '' && !Number.isNaN(Number(targetBudget))) {
+        project.totalBudget = Number(targetBudget);
+      }
+      if (clientDoc.projectDeadline) {
+        project.projectDeadline = clientDoc.projectDeadline;
+      }
+      await project.save();
+    } else {
+      project = await Project.create({
+        projectName: clientDoc.projectName || 'Custom Software Project',
+        projectType: clientDoc.projectType || 'Web Application',
+        projectDescription: clientDoc.projectRequirements || 'Project brief submitted by client.',
+        projectRequirements: clientDoc.projectRequirements || '',
+        totalBudget: Number(clientDoc.totalBudget) || 0,
+        projectDeadline: clientDoc.projectDeadline || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        clientType: 'client',
+        associatedClient: clientDoc._id,
+        status: 'pending',
+        milestone: 'Planning',
+        milestoneHistory: [{ milestone: 'Planning', date: new Date() }],
+      });
+    }
+
+    return res.json({
+      message: 'Project brief saved successfully!',
+      project,
+      totalBudget: Number(clientDoc.totalBudget) || 0,
+    });
+  } catch (err) {
+    console.error('Error saving client project brief:', err);
+    return res.status(500).json({ message: 'Failed to save project brief.' });
+  }
+});
+
+// @route   POST api/client/generate-srs-draft
+// @desc    Generate an AI SRS draft for the client's project brief
+// @access  Private (client)
+app.post('/api/client/generate-srs-draft', auth, client, async (req, res) => {
+  try {
+    const clientDoc = await Client.findById(req.user.id);
+    if (!clientDoc) {
+      return res.status(404).json({ message: 'Client not found' });
+    }
+
+    const { projectName, projectType, requirements, targetUsers, keyFeatures } = req.body || {};
+    const title = String(projectName || clientDoc.projectName || 'NexByte Client Project').trim();
+    const type = String(projectType || clientDoc.projectType || 'Web Application').trim();
+    const reqText = String(requirements || clientDoc.projectRequirements || 'Custom software platform').trim();
+    const usersText = String(targetUsers || 'End users and internal administrators').trim();
+    const featuresText = String(keyFeatures || 'Authentication, Dashboard, Reporting, Notifications').trim();
+
+    let srsContent = '';
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+        const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+        const prompt = `Generate a concise, professional Software Requirement Specification (SRS) draft in clean Markdown for the client below.
+Project Name: ${title}
+Project Type: ${type}
+Target Users: ${usersText}
+Key Features: ${featuresText}
+Requirements & Brief: ${reqText}
+Include sections: 1. Overview & Goals, 2. User Roles, 3. Functional Requirements, 4. Non-Functional Requirements, 5. Suggested Milestones. Return only Markdown.`;
+        const result = await model.generateContent(prompt);
+        srsContent = result?.response?.text()?.trim() || '';
+      } catch (aiErr) {
+        console.warn('Gemini SRS draft failed, using structured template fallback:', aiErr.message);
+      }
+    }
+
+    if (!srsContent) {
+      srsContent = `# Software Requirement Specification (Draft): ${title}\n\n## 1. Project Overview\n- **Client / Brand:** ${clientDoc.clientName}\n- **Project Type:** ${type}\n- **Target Users:** ${usersText}\n\n## 2. Core Objectives & Brief\n${reqText}\n\n## 3. Proposed Key Features\n${featuresText
+        .split(',')
+        .map((f) => `- ${f.trim()}`)
+        .filter(Boolean)
+        .join('\n')}\n\n## 4. Non-Functional Requirements\n- Responsive mobile-first UI\n- Role-based authentication & encrypted data transport\n- Automated backups and monitoring\n\n## 5. Delivery Milestones\n1. Planning & Architecture Sign-off\n2. UI/UX Wireframes & Prototype\n3. Core Development & API Integration\n4. QA Testing & UAT\n5. Production Deployment`;
+    }
+
+    return res.json({
+      message: 'AI SRS draft generated successfully!',
+      srsContent,
+    });
+  } catch (err) {
+    console.error('Error generating client SRS draft:', err);
+    return res.status(500).json({ message: 'Failed to generate SRS draft.' });
   }
 });
 
@@ -3427,9 +3918,10 @@ app.get('/api/tasks', auth, async (req, res) => {
             const { clientId } = req.query;
             query = clientId ? { client: clientId } : {};
         } else if (req.user.role === 'intern') {
-            const internUser = await User.findById(req.user.id).select('offerStatus internFeeStatus');
-            if (!internUser || (internUser.offerStatus !== 'accepted' && internUser.internFeeStatus !== 'paid')) {
-                return res.status(402).json({ message: 'Payment required. Please complete internship fee payment.' });
+            const internUser = await User.findById(req.user.id).select('role offerStatus internFeeStatus internOnboardingStatus');
+            if (!isInternPanelUnlocked(internUser)) {
+                const statusCode = isInternOnboardingApproved(internUser) ? 402 : 403;
+                return res.status(statusCode).json({ message: getInternLockMessage(internUser) });
             }
             query = { assignedTo: req.user.id };
         } else if (req.user.role === 'member') {
@@ -4080,6 +4572,9 @@ app.post('/api/intern/accept-offer', auth, async (req, res) => {
     if (user.role !== 'intern') {
       return res.status(403).json({ message: 'Only interns can accept offers' });
     }
+    if (!isInternOnboardingApproved(user)) {
+      return res.status(403).json({ message: getInternLockMessage(user) });
+    }
     
     // Update the user's offer status
     user.offerStatus = 'accepted';
@@ -4229,6 +4724,9 @@ app.post('/api/intern/razorpay-order', auth, async (req, res) => {
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
     if (user.role !== 'intern') return res.status(403).json({ message: 'Only interns can pay internship fee' });
+    if (!isInternOnboardingApproved(user)) {
+      return res.status(403).json({ message: getInternLockMessage(user) });
+    }
 
     if (user.internFeeStatus === 'paid') {
       return res.status(400).json({ message: 'Internship fee is already paid' });
@@ -4273,6 +4771,9 @@ app.post('/api/intern/verify-razorpay-payment', auth, async (req, res) => {
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
     if (user.role !== 'intern') return res.status(403).json({ message: 'Only interns can verify payments' });
+    if (!isInternOnboardingApproved(user)) {
+      return res.status(403).json({ message: getInternLockMessage(user) });
+    }
 
     if (user.internFeeStatus === 'paid') {
       return res.json({
@@ -4491,9 +4992,10 @@ function verifyIntern(req, res, next) {
       if (!user || user.role !== 'intern') {
         return res.status(403).json({ message: 'Access denied. Intern role required.' });
       }
-      // Gate access unless offer is accepted OR fee is paid
-      if (user.offerStatus !== 'accepted' && user.internFeeStatus !== 'paid') {
-        return res.status(402).json({ message: 'Payment required. Please complete internship fee payment.' });
+      // Gate access unless onboarding is approved AND (offer is accepted OR fee is paid)
+      if (!isInternPanelUnlocked(user)) {
+        const statusCode = isInternOnboardingApproved(user) ? 402 : 403;
+        return res.status(statusCode).json({ message: getInternLockMessage(user) });
       }
       req.userObj = user;
       next();
@@ -5073,6 +5575,11 @@ app.get('/api/resources', auth, async (req, res) => {
     let query = {};
 
     if (req.user.role === 'intern') {
+      const internUser = await User.findById(req.user.id).select('role offerStatus internFeeStatus internOnboardingStatus');
+      if (!isInternPanelUnlocked(internUser)) {
+        const statusCode = isInternOnboardingApproved(internUser) ? 402 : 403;
+        return res.status(statusCode).json({ message: getInternLockMessage(internUser) });
+      }
       query = {
         $or: [
           { assignmentMode: 'all' },

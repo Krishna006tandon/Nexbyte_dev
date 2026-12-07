@@ -20,6 +20,18 @@ const ClientPanel = () => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [briefForm, setBriefForm] = useState({
+    projectName: '',
+    projectType: '',
+    projectRequirements: '',
+    targetBudget: '',
+    projectDeadline: '',
+  });
+  const [briefSaving, setBriefSaving] = useState(false);
+  const [briefStatus, setBriefStatus] = useState('');
+  const [srsDraftInput, setSrsDraftInput] = useState({ targetUsers: '', keyFeatures: '' });
+  const [srsDraftText, setSrsDraftText] = useState('');
+  const [srsDraftLoading, setSrsDraftLoading] = useState(false);
 
   const handlePayNow = (bill) => {
     setSelectedBill(bill);
@@ -93,6 +105,17 @@ const ClientPanel = () => {
 
         const clientData = await res.json();
         setData(clientData);
+        if (clientData?.clientData) {
+          setBriefForm({
+            projectName: clientData.clientData.project || '',
+            projectType: clientData.clientData.projectType || '',
+            projectRequirements: clientData.clientData.projectRequirements || '',
+            targetBudget: clientData.clientData.totalBudget || '',
+            projectDeadline: clientData.clientData.dueDate
+              ? new Date(clientData.clientData.dueDate).toISOString().split('T')[0]
+              : '',
+          });
+        }
       } catch (err) {
         setError(err.message);
       }
@@ -180,6 +203,96 @@ const ClientPanel = () => {
     } catch (err) {
       setMessageStatus(err.message);
     }
+  };
+
+  const handleSaveProjectBrief = async (e) => {
+    e.preventDefault();
+    setBriefSaving(true);
+    setBriefStatus('');
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch('/api/client/project-brief', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-token': token,
+        },
+        body: JSON.stringify(briefForm),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.message || 'Failed to save project brief');
+      }
+      setBriefStatus('Project brief saved!');
+      if (result.project) {
+        setProjects((prev) => {
+          const exists = prev.some((p) => p._id === result.project._id);
+          return exists
+            ? prev.map((p) => (p._id === result.project._id ? result.project : p))
+            : [result.project, ...prev];
+        });
+      }
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              clientData: {
+                ...prev.clientData,
+                project: briefForm.projectName || prev.clientData.project,
+                projectType: briefForm.projectType || prev.clientData.projectType,
+                projectRequirements: briefForm.projectRequirements,
+                totalBudget: Number(result.totalBudget ?? prev.clientData.totalBudget) || 0,
+              },
+            }
+          : prev
+      );
+    } catch (err) {
+      setBriefStatus(err.message);
+    } finally {
+      setBriefSaving(false);
+    }
+  };
+
+  const handleGenerateSrsDraft = async (e) => {
+    e.preventDefault();
+    setSrsDraftLoading(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch('/api/client/generate-srs-draft', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-token': token,
+        },
+        body: JSON.stringify({
+          projectName: briefForm.projectName || data?.clientData?.project,
+          projectType: briefForm.projectType || data?.clientData?.projectType,
+          requirements: briefForm.projectRequirements || data?.clientData?.projectRequirements,
+          targetUsers: srsDraftInput.targetUsers,
+          keyFeatures: srsDraftInput.keyFeatures,
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.message || 'Failed to generate AI SRS draft');
+      }
+      setSrsDraftText(result.srsContent || '');
+    } catch (err) {
+      alert(err.message || 'Could not generate SRS draft');
+    } finally {
+      setSrsDraftLoading(false);
+    }
+  };
+
+  const handleDownloadSrsDraft = () => {
+    if (!srsDraftText) return;
+    const blob = new Blob([srsDraftText], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(data?.clientData?.project || 'project').replace(/\s+/g, '_')}_SRS_Draft.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const loadRazorpayCheckout = () => {
@@ -602,21 +715,22 @@ const ClientPanel = () => {
       {projects.length > 0 ? projects.map(project => {
         const projectBills = bills.filter(b => b.project === project._id || (b.project && b.project._id === project._id) || (projects.length === 1 && !b.project));
         const totalPaid = projectBills.reduce((acc, bill) => acc + (bill.paidAmount || 0), 0);
-        const totalRemaining = (project.totalBudget || 0) - totalPaid;
+        const totalBudgetNum = Number(project.totalBudget) || 0;
+        const totalRemaining = Math.max(totalBudgetNum - totalPaid, 0);
 
         return (
-        <div key={project._id} style={{ marginBottom: '40px', padding: '20px', border: '1px solid #30363d', borderRadius: '8px', backgroundColor: '#161b22' }}>
+        <div key={project._id} style={{ marginBottom: '30px', padding: '20px', border: '1px solid #30363d', borderRadius: '8px', backgroundColor: '#161b22' }}>
           <h2>Project: {project.projectName}</h2>
-          <div style={{ display: 'flex', gap: '20px', marginBottom: '20px' }}>
-             <div style={{ background: '#21262d', padding: '15px', borderRadius: '8px', flex: 1, border: '1px solid #30363d' }}>
+          <div style={{ display: 'flex', gap: '20px', marginBottom: '20px', flexWrap: 'wrap' }}>
+             <div style={{ background: '#21262d', padding: '15px', borderRadius: '8px', flex: 1, minWidth: '160px', border: '1px solid #30363d' }}>
                <h4 style={{ margin: '0 0 10px 0', color: '#8b949e' }}>Total Budget</h4>
-               <p style={{ margin: 0, fontSize: '1.5em', color: '#58a6ff' }}>₹{(project.totalBudget || 0).toLocaleString()}</p>
+               <p style={{ margin: 0, fontSize: '1.5em', color: '#58a6ff' }}>₹{totalBudgetNum.toLocaleString()}</p>
              </div>
-             <div style={{ background: '#21262d', padding: '15px', borderRadius: '8px', flex: 1, border: '1px solid #30363d' }}>
+             <div style={{ background: '#21262d', padding: '15px', borderRadius: '8px', flex: 1, minWidth: '160px', border: '1px solid #30363d' }}>
                <h4 style={{ margin: '0 0 10px 0', color: '#8b949e' }}>Total Paid</h4>
                <p style={{ margin: 0, fontSize: '1.5em', color: '#3fb950' }}>₹{totalPaid.toLocaleString()}</p>
              </div>
-             <div style={{ background: '#21262d', padding: '15px', borderRadius: '8px', flex: 1, border: '1px solid #30363d' }}>
+             <div style={{ background: '#21262d', padding: '15px', borderRadius: '8px', flex: 1, minWidth: '160px', border: '1px solid #30363d' }}>
                <h4 style={{ margin: '0 0 10px 0', color: '#8b949e' }}>Remaining</h4>
                <p style={{ margin: 0, fontSize: '1.5em', color: '#f85149' }}>₹{totalRemaining.toLocaleString()}</p>
              </div>
@@ -626,18 +740,73 @@ const ClientPanel = () => {
             <p><strong>Type:</strong> {project.projectType}</p>
             <p><strong>Status:</strong> {project.status}</p>
             <p><strong>Requirements:</strong> {project.projectDescription || project.projectRequirements}</p>
-            <p><strong>Due Date:</strong> {new Date(project.projectDeadline).toLocaleDateString()}</p>
+            <p><strong>Due Date:</strong> {project.projectDeadline ? new Date(project.projectDeadline).toLocaleDateString() : 'TBD'}</p>
             <p><strong>Maint. Charge:</strong> ₹{(project.monthlyMaintenanceCharge || 0).toLocaleString()}</p>
           </div>
         </div>
-      )}) : <p>No projects found.</p>}
+      )}) : <p>No projects found yet. Submit your project brief below to initialize your project.</p>}
+
+      <div style={{ marginTop: '24px', padding: '20px', border: '1px solid #30363d', borderRadius: '8px', backgroundColor: '#161b22' }}>
+        <h3>Project Brief & Requirements</h3>
+        <p style={{ color: '#8b949e', marginBottom: '15px' }}>Update your project scope, target budget, or deadline anytime for our engineering team.</p>
+        <form onSubmit={handleSaveProjectBrief} style={{ display: 'grid', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <input
+              type="text"
+              placeholder="Project Name"
+              value={briefForm.projectName}
+              onChange={(e) => setBriefForm({ ...briefForm, projectName: e.target.value })}
+              required
+              style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+            />
+            <input
+              type="text"
+              placeholder="Project Type (e.g., SaaS Web App)"
+              value={briefForm.projectType}
+              onChange={(e) => setBriefForm({ ...briefForm, projectType: e.target.value })}
+              style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+            />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <input
+              type="number"
+              min="0"
+              placeholder="Target Budget (INR)"
+              value={briefForm.targetBudget}
+              onChange={(e) => setBriefForm({ ...briefForm, targetBudget: e.target.value })}
+              style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+            />
+            <input
+              type="date"
+              value={briefForm.projectDeadline}
+              onChange={(e) => setBriefForm({ ...briefForm, projectDeadline: e.target.value })}
+              style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+            />
+          </div>
+          <textarea
+            rows="4"
+            placeholder="Describe your features, goals, and requirements..."
+            value={briefForm.projectRequirements}
+            onChange={(e) => setBriefForm({ ...briefForm, projectRequirements: e.target.value })}
+            required
+            style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <button type="submit" className="download-btn" disabled={briefSaving}>
+              {briefSaving ? 'Saving...' : 'Save Project Brief'}
+            </button>
+            {briefStatus && <span style={{ color: '#3fb950', fontSize: '0.9rem' }}>{briefStatus}</span>}
+          </div>
+        </form>
+      </div>
     </div>
   );
 
   const renderBilling = () => {
     const totalPaid = bills.reduce((acc, bill) => acc + (bill.paidAmount || 0), 0);
     const totalBilled = bills.reduce((acc, bill) => acc + (bill.amount || 0), 0);
-    const remainingBudget = data.clientData.totalBudget - totalPaid;
+    const totalBudgetNum = Number(data.clientData.totalBudget) || 0;
+    const remainingBudget = Math.max(totalBudgetNum - totalPaid, 0);
 
     return (
       <div className="billing-view">
@@ -646,7 +815,7 @@ const ClientPanel = () => {
         <div className="billing-summary">
           <div className="summary-card">
             <h4>Total Budget</h4>
-            <p>₹{data.clientData.totalBudget ? data.clientData.totalBudget.toLocaleString() : 'N/A'}</p>
+            <p>₹{totalBudgetNum.toLocaleString()}</p>
           </div>
           <div className="summary-card">
             <h4>Total Billed</h4>
@@ -758,7 +927,43 @@ const ClientPanel = () => {
           )}
         </div>
       )) : (!data?.clientData?.srsDocument && <p>No projects found.</p>)}
-      <div className="message-section" style={{ marginTop: '40px' }}>
+      <div className="message-section" style={{ marginTop: '30px', padding: '20px', border: '1px solid #30363d', borderRadius: '8px', backgroundColor: '#161b22' }}>
+        <h3>AI SRS Draft Generator</h3>
+        <p style={{ color: '#8b949e', marginBottom: '12px' }}>Generate an instant technical SRS draft from your project brief to review or share with our architects.</p>
+        <form onSubmit={handleGenerateSrsDraft} style={{ display: 'grid', gap: '10px' }}>
+          <input
+            type="text"
+            placeholder="Target Users (e.g., Customers, Store Admins)"
+            value={srsDraftInput.targetUsers}
+            onChange={(e) => setSrsDraftInput({ ...srsDraftInput, targetUsers: e.target.value })}
+            style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+          />
+          <input
+            type="text"
+            placeholder="Key Features (comma-separated, e.g., Auth, Razorpay Checkout, Admin Analytics)"
+            value={srsDraftInput.keyFeatures}
+            onChange={(e) => setSrsDraftInput({ ...srsDraftInput, keyFeatures: e.target.value })}
+            style={{ padding: '10px', borderRadius: '6px', border: '1px solid #30363d', background: '#0d1117', color: '#fff' }}
+          />
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button type="submit" className="download-btn" disabled={srsDraftLoading}>
+              {srsDraftLoading ? 'Generating AI Draft...' : 'Generate AI SRS Draft'}
+            </button>
+            {srsDraftText && (
+              <button type="button" className="download-btn" onClick={handleDownloadSrsDraft}>
+                Download Draft (.md)
+              </button>
+            )}
+          </div>
+        </form>
+        {srsDraftText && (
+          <pre style={{ marginTop: '15px', whiteSpace: 'pre-wrap', background: '#0d1117', padding: '15px', borderRadius: '6px', border: '1px solid #30363d', maxHeight: '360px', overflowY: 'auto', color: '#e6edf3' }}>
+            {srsDraftText}
+          </pre>
+        )}
+      </div>
+
+      <div className="message-section" style={{ marginTop: '30px' }}>
         <h3>Request Changes or Send a Message</h3>
         <form onSubmit={handleSendMessage}>
           <textarea

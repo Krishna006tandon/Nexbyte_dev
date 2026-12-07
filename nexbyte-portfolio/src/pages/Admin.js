@@ -71,6 +71,18 @@ const Admin = () => {
   const [internOfWeekCurrent, setInternOfWeekCurrent] = useState(null);
   const [internOfWeekCountByInternId, setInternOfWeekCountByInternId] = useState({});
   const [internOfWeekUpdatingFor, setInternOfWeekUpdatingFor] = useState(null);
+  const [onboardingUpdatingFor, setOnboardingUpdatingFor] = useState(null);
+  const [onboardingModal, setOnboardingModal] = useState({
+    open: false,
+    member: null,
+    status: 'approved',
+    feeOverrideINR: '',
+    rejectionReason: '',
+  });
+  const [leads, setLeads] = useState([]);
+  const [leadTypeFilter, setLeadTypeFilter] = useState('all');
+  const [leadStatusFilter, setLeadStatusFilter] = useState('all');
+  const [leadUpdatingId, setLeadUpdatingId] = useState(null);
   const [microProjects, setMicroProjects] = useState([]);
   const [microProjectForm, setMicroProjectForm] = useState({ title: '', details: '', assignedInternIds: [] });
   const [microProjectLoading, setMicroProjectLoading] = useState(false);
@@ -505,6 +517,14 @@ const Admin = () => {
           } else {
             console.error(data.message);
           }
+        } else if (location.pathname === '/admin/leads') {
+          const res = await fetch('/api/admin/leads', { headers });
+          const data = await res.json();
+          if (res.ok) {
+            setLeads(Array.isArray(data) ? data : []);
+          } else {
+            console.error(data.message);
+          }
         } else if (location.pathname === '/admin/messages') {
           const res = await fetch('/api/messages', { headers });
           const data = await res.json();
@@ -776,6 +796,125 @@ const Admin = () => {
       setTimeout(() => setErrorMessage(''), 8000);
     } finally {
       setPaymentStatusUpdatingFor(null);
+    }
+  };
+
+  const handleViewInternCv = async (member) => {
+    const token = localStorage.getItem('token');
+    try {
+      if (member.internApplicationId) {
+        const res = await fetch(`/api/internship/applications/${member.internApplicationId}/resume`, {
+          headers: { 'x-auth-token': token },
+        });
+        if (!res.ok) {
+          throw new Error('Could not load CV/Resume');
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } else if (member.internResumeUrl && /^https?:\/\//i.test(member.internResumeUrl)) {
+        window.open(member.internResumeUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        setErrorMessage('No CV/Resume available for this intern yet.');
+      }
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to open CV/Resume');
+    }
+  };
+
+  const openOnboardingModal = (member, status) => {
+    setOnboardingModal({
+      open: true,
+      member,
+      status,
+      feeOverrideINR: member?.internFeeAmountInINR ?? '',
+      rejectionReason: '',
+    });
+  };
+
+  const handleUpdateLeadStatus = async (leadId, nextStatus) => {
+    const token = localStorage.getItem('token');
+    try {
+      setLeadUpdatingId(leadId);
+      const res = await fetch(`/api/admin/leads/${leadId}`, {
+        method: 'PATCH',
+        headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leadStatus: nextStatus }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setLeads((prev) => prev.map((l) => (l._id === leadId ? data : l)));
+        setSuccessMessage(`Lead status updated to ${nextStatus}`);
+      } else {
+        setErrorMessage(data.message || 'Failed to update lead status');
+      }
+    } catch (err) {
+      setErrorMessage('Failed to update lead status');
+    } finally {
+      setLeadUpdatingId(null);
+    }
+  };
+
+  const handleConvertLeadToClient = async (leadId) => {
+    const token = localStorage.getItem('token');
+    try {
+      setLeadUpdatingId(leadId);
+      setSuccessMessage('');
+      setErrorMessage('');
+      const res = await fetch(`/api/admin/leads/${leadId}/convert-to-client`, {
+        method: 'POST',
+        headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setLeads((prev) => prev.map((l) => (l._id === leadId ? data.lead : l)));
+        setSuccessMessage(
+          data.tempPassword
+            ? `${data.message} Temp password: ${data.tempPassword}`
+            : data.message
+        );
+      } else {
+        setErrorMessage(data.message || 'Failed to convert lead');
+      }
+    } catch (err) {
+      setErrorMessage('Failed to convert lead');
+    } finally {
+      setLeadUpdatingId(null);
+    }
+  };
+
+  const handleUpdateInternOnboardingStatus = async (internId, nextStatus, extra = {}) => {
+    const token = localStorage.getItem('token');
+    try {
+      setOnboardingUpdatingFor(internId);
+      setSuccessMessage('');
+      setErrorMessage('');
+
+      const res = await fetch(`/api/users/${internId}/intern-onboarding`, {
+        method: 'PATCH',
+        headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(extra.rejectionReason ? { rejectionReason: extra.rejectionReason } : {}),
+          ...(extra.feeOverrideINR !== undefined && extra.feeOverrideINR !== '' ? { feeOverrideINR: extra.feeOverrideINR } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        await refreshMembers();
+        setOnboardingModal({ open: false, member: null, status: 'approved', feeOverrideINR: '', rejectionReason: '' });
+        setSuccessMessage(`Intern onboarding ${nextStatus}`);
+        setTimeout(() => setSuccessMessage(''), 8000);
+      } else {
+        setErrorMessage(data.message || 'Failed to update onboarding status');
+        setTimeout(() => setErrorMessage(''), 8000);
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMessage('Failed to update onboarding status');
+      setTimeout(() => setErrorMessage(''), 8000);
+    } finally {
+      setOnboardingUpdatingFor(null);
     }
   };
 
@@ -1952,6 +2091,93 @@ const Admin = () => {
           <h1>Admin Dashboard</h1>
           {successMessage && <div className="success-message">{successMessage}</div>}
           {errorMessage && <div className="error-message" style={{ backgroundColor: '#fee2e2', color: '#b91c1c', padding: '10px', borderRadius: '5px', marginBottom: '20px', border: '1px solid #fecaca' }}>{errorMessage}</div>}
+          {location.pathname === '/admin/leads' && (
+            <div>
+              <h2>Leads & Bookings CRM</h2>
+              <div style={{ display: 'flex', gap: '12px', marginBottom: '16px', flexWrap: 'wrap' }}>
+                <select
+                  value={leadTypeFilter}
+                  onChange={(e) => setLeadTypeFilter(e.target.value)}
+                  style={{ maxWidth: '200px' }}
+                >
+                  <option value="all">All Types</option>
+                  <option value="call_booking">Call Bookings</option>
+                  <option value="quote_request">Quote Requests</option>
+                  <option value="inquiry">General Inquiries</option>
+                </select>
+                <select
+                  value={leadStatusFilter}
+                  onChange={(e) => setLeadStatusFilter(e.target.value)}
+                  style={{ maxWidth: '200px' }}
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="new">New</option>
+                  <option value="call_booked">Call Booked</option>
+                  <option value="proposal_sent">Proposal Sent</option>
+                  <option value="converted">Converted</option>
+                  <option value="closed">Closed</option>
+                </select>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Lead</th>
+                    <th>Type</th>
+                    <th>Details</th>
+                    <th>Status</th>
+                    <th>Date</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {leads
+                    .filter((l) => (leadTypeFilter === 'all' ? true : (l.leadType || 'inquiry') === leadTypeFilter))
+                    .filter((l) => (leadStatusFilter === 'all' ? true : (l.leadStatus || 'new') === leadStatusFilter))
+                    .map((lead) => (
+                      <tr key={lead._id}>
+                        <td>
+                          <strong>{lead.name}</strong>
+                          <div style={{ fontSize: '0.85rem', opacity: 0.85 }}>{lead.email}</div>
+                          <div style={{ fontSize: '0.8rem', opacity: 0.75 }}>{lead.mobile}</div>
+                        </td>
+                        <td>{lead.leadType || 'inquiry'}</td>
+                        <td style={{ maxWidth: '340px', whiteSpace: 'pre-wrap', fontSize: '0.85rem' }}>
+                          {lead.message}
+                        </td>
+                        <td>
+                          <select
+                            value={lead.leadStatus || 'new'}
+                            onChange={(e) => handleUpdateLeadStatus(lead._id, e.target.value)}
+                            disabled={leadUpdatingId === lead._id}
+                          >
+                            <option value="new">New</option>
+                            <option value="call_booked">Call Booked</option>
+                            <option value="proposal_sent">Proposal Sent</option>
+                            <option value="converted">Converted</option>
+                            <option value="closed">Closed</option>
+                          </select>
+                        </td>
+                        <td>{new Date(lead.date).toLocaleDateString()}</td>
+                        <td>
+                          {lead.leadStatus !== 'converted' ? (
+                            <button
+                              onClick={() => handleConvertLeadToClient(lead._id)}
+                              className="btn btn-success"
+                              disabled={leadUpdatingId === lead._id}
+                            >
+                              {leadUpdatingId === lead._id ? 'Converting...' : 'Convert to Client'}
+                            </button>
+                          ) : (
+                            <span style={{ color: '#10b981', fontWeight: 600 }}>Converted ✓</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           {location.pathname === '/admin/contacts' && (
             <div>
               <h2>Contact Messages</h2>
@@ -2136,6 +2362,42 @@ const Admin = () => {
                           <button onClick={() => handleShowInternReport(member._id)} className="btn btn-info">
                             {reportLoading && selectedInternForReport === member._id ? 'Loading...' : 'View Report'}
                           </button>
+                        )}
+                        {member.role === 'intern' && member.internResumeName && (
+                          <button
+                            onClick={() => handleViewInternCv(member)}
+                            className="btn btn-secondary"
+                            style={{ marginLeft: '6px' }}
+                            title={member.aiSummary || member.internResumeName}
+                          >
+                            View CV{typeof member.aiMatchScore === 'number' ? ` (${member.aiMatchScore}%)` : ''}
+                          </button>
+                        )}
+                        {member.role === 'intern' && member.internOnboardingStatus && member.internOnboardingStatus !== 'approved' && (
+                          <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', marginLeft: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '0.8rem', color: '#fbbf24' }}>
+                              Onboarding: {member.internOnboardingStatus}
+                              {member.internPackageTitle ? ` (${member.internPackageTitle})` : ''}
+                            </span>
+                            {member.internOnboardingStatus === 'pending_review' && (
+                              <>
+                                <button
+                                  onClick={() => openOnboardingModal(member, 'approved')}
+                                  className="btn btn-success"
+                                  disabled={onboardingUpdatingFor === member._id}
+                                >
+                                  {onboardingUpdatingFor === member._id ? 'Updating...' : 'Approve Onboarding'}
+                                </button>
+                                <button
+                                  onClick={() => openOnboardingModal(member, 'rejected')}
+                                  className="btn btn-danger"
+                                  disabled={onboardingUpdatingFor === member._id}
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                          </div>
                         )}
                         {member.role === 'intern' && member.internFeeStatus !== 'paid' && (
                           <button
@@ -3435,6 +3697,80 @@ const Admin = () => {
                   </div>
                 </div>
               )}
+            </div>
+          </Modal>
+        )}
+
+        {onboardingModal.open && onboardingModal.member && (
+          <Modal
+            isOpen={onboardingModal.open}
+            onClose={() => setOnboardingModal({ open: false, member: null, status: 'approved', feeOverrideINR: '', rejectionReason: '' })}
+            title={onboardingModal.status === 'approved' ? 'Approve Intern Onboarding' : 'Reject Intern Onboarding'}
+          >
+            <div style={{ display: 'grid', gap: '12px' }}>
+              <p>
+                <strong>Intern:</strong> {onboardingModal.member.email}
+              </p>
+              <p>
+                <strong>Package:</strong> {onboardingModal.member.internPackageTitle || 'N/A'}
+              </p>
+              {typeof onboardingModal.member.aiMatchScore === 'number' && (
+                <div style={{ padding: '10px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.3)' }}>
+                  <strong>AI Resume Match: {onboardingModal.member.aiMatchScore}%</strong>
+                  <p style={{ margin: '4px 0 0', fontSize: '0.88rem' }}>{onboardingModal.member.aiSummary}</p>
+                </div>
+              )}
+              {onboardingModal.status === 'approved' ? (
+                <div>
+                  <label style={{ display: 'block', marginBottom: '6px' }}>
+                    Custom Fee Override (INR) — Set 0 for Scholarship / Free Waiver
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={onboardingModal.feeOverrideINR}
+                    onChange={(e) => setOnboardingModal((prev) => ({ ...prev, feeOverrideINR: e.target.value }))}
+                    placeholder="Leave as package fee or enter custom INR"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label style={{ display: 'block', marginBottom: '6px' }}>Rejection Reason</label>
+                  <textarea
+                    rows="3"
+                    value={onboardingModal.rejectionReason}
+                    onChange={(e) => setOnboardingModal((prev) => ({ ...prev, rejectionReason: e.target.value }))}
+                    placeholder="Explain what needs to be updated (e.g., upload updated PDF resume)..."
+                    style={{ width: '100%' }}
+                  />
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '8px' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setOnboardingModal({ open: false, member: null, status: 'approved', feeOverrideINR: '', rejectionReason: '' })}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={onboardingModal.status === 'approved' ? 'btn btn-success' : 'btn btn-danger'}
+                  disabled={onboardingUpdatingFor === onboardingModal.member._id}
+                  onClick={() =>
+                    handleUpdateInternOnboardingStatus(onboardingModal.member._id, onboardingModal.status, {
+                      feeOverrideINR: onboardingModal.feeOverrideINR,
+                      rejectionReason: onboardingModal.rejectionReason,
+                    })
+                  }
+                >
+                  {onboardingUpdatingFor === onboardingModal.member._id
+                    ? 'Saving...'
+                    : onboardingModal.status === 'approved'
+                    ? 'Confirm Approval'
+                    : 'Confirm Rejection'}
+                </button>
+              </div>
             </div>
           </Modal>
         )}
