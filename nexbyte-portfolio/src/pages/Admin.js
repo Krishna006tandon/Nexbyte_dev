@@ -490,6 +490,154 @@ const Admin = () => {
     status: 'Unpaid',
   });
   const [billInvoiceFile, setBillInvoiceFile] = useState(null);
+  const [creditModal, setCreditModal] = useState({
+    open: false,
+    userId: '',
+    email: '',
+    currentCredits: 0,
+    type: 'adjustment',
+    amount: '',
+    reason: '',
+  });
+  const [creditSaving, setCreditSaving] = useState(false);
+  const [payingCreditsFor, setPayingCreditsFor] = useState(null);
+  const [payoutConfig, setPayoutConfig] = useState({
+    mode: 'percentage',
+    creditRateInINR: 1,
+    minMultiplierPercent: 0,
+    maxMultiplierPercent: 100,
+    tiers: [
+      { minScore: 90, multiplierPercent: 110, label: 'Top Performer' },
+      { minScore: 75, multiplierPercent: 100, label: 'Strong' },
+      { minScore: 50, multiplierPercent: 75, label: 'Average' },
+      { minScore: 0, multiplierPercent: 50, label: 'Needs Improvement' },
+    ],
+  });
+  const [savingPayoutConfig, setSavingPayoutConfig] = useState(false);
+
+  const computeMemberPayoutSummary = (member, cfg = payoutConfig) => {
+    const pm = member?.performanceMetrics || {};
+    const score = Number(pm.performanceScore ?? 0);
+    const completionRate = Number(pm.completionRate ?? 0);
+    const totalTasks = Number(pm.totalTasks ?? 0);
+    const completedTasks = Number(pm.completedTasks ?? 0);
+    const efficiencyRatio = pm.efficiencyRatio ?? null;
+
+    let multiplierPercent = 0;
+    let tierLabel = 'No Tasks';
+
+    if (cfg?.mode === 'tiers') {
+      const sorted = [...(cfg.tiers || [])].sort((a, b) => Number(b.minScore) - Number(a.minScore));
+      const matched = sorted.find((t) => score >= Number(t.minScore || 0)) || sorted[sorted.length - 1];
+      multiplierPercent = Number(matched?.multiplierPercent || 0);
+      tierLabel = matched?.label || `${multiplierPercent}% Tier`;
+    } else {
+      const minP = Number(cfg?.minMultiplierPercent ?? 0);
+      const maxP = Number(cfg?.maxMultiplierPercent ?? 100);
+      const upper = Math.max(minP, maxP);
+      const rawScore =
+        totalTasks > 0 && efficiencyRatio != null
+          ? completionRate * Math.max(0, Math.min(1.5, Number(efficiencyRatio)))
+          : score;
+      const baseForCalc = upper > 100 ? rawScore : score;
+      multiplierPercent = Math.round(Math.max(minP, Math.min(upper, baseForCalc)));
+      tierLabel = `${multiplierPercent}% Direct`;
+    }
+
+    const rate = Math.max(0, Number(cfg?.creditRateInINR ?? 1));
+    const unpaidCredits = Math.max(0, Number(member?.credits || 0));
+    const paidCredits = Math.max(0, Number(member?.paidCredits || 0));
+    const totalCredits = unpaidCredits + paidCredits;
+    const factor = (multiplierPercent / 100) * rate;
+    const payableAmountInINR = Math.round(unpaidCredits * factor);
+    const paidAmountInINR = Math.max(0, Number(member?.paidAmountInINR || 0));
+    const totalValueInINR = Math.round(totalCredits * factor);
+
+    return {
+      score,
+      completionRate,
+      totalTasks,
+      completedTasks,
+      efficiencyRatio,
+      multiplierPercent,
+      tierLabel,
+      rate,
+      unpaidCredits,
+      paidCredits,
+      totalCredits,
+      payableAmountInINR,
+      paidAmountInINR,
+      totalValueInINR,
+    };
+  };
+
+  const handleSavePayoutConfig = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    try {
+      setSavingPayoutConfig(true);
+      setSuccessMessage('');
+      setErrorMessage('');
+      const token = localStorage.getItem('token');
+      const res = await fetch('/api/admin/credit-payout-config', {
+        method: 'PUT',
+        headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payoutConfig),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to save payout formula');
+      }
+      setPayoutConfig(data);
+      await refreshMembers();
+      setSuccessMessage('Performance credit payout formula saved & member amounts updated.');
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to save payout formula');
+    } finally {
+      setSavingPayoutConfig(false);
+    }
+  };
+
+  const handleMarkCreditsPaid = async (member) => {
+    const unpaid = Number(member.credits || 0);
+    if (unpaid <= 0) return;
+    const summary = computeMemberPayoutSummary(member);
+    if (
+      !window.confirm(
+        `Mark ${unpaid.toLocaleString('en-IN')} unpaid credits as Paid for ${member.email}?\n` +
+          `Auto Performance: ${summary.score}% (${summary.multiplierPercent}% payout)\n` +
+          `Final Payable Amount: ₹${summary.payableAmountInINR.toLocaleString('en-IN')}`
+      )
+    ) {
+      return;
+    }
+    try {
+      setPayingCreditsFor(member._id);
+      const token = localStorage.getItem('token');
+      const res = await fetch(`/api/admin/users/${member._id}/credits`, {
+        method: 'POST',
+        headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: unpaid,
+          type: 'redeemed',
+        }),
+      });
+      const updated = await res.json();
+      if (!res.ok) {
+        throw new Error(updated.message || 'Failed to mark credits as paid');
+      }
+      setMembers((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+      const settledINR = updated?.performanceMetrics
+        ? summary.payableAmountInINR
+        : summary.payableAmountInINR;
+      setSuccessMessage(
+        `Marked ${unpaid.toLocaleString('en-IN')} credits as Paid (₹${settledINR.toLocaleString('en-IN')} @ ${summary.score}% performance) for ${updated.email}.`
+      );
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to mark credits as paid');
+    } finally {
+      setPayingCreditsFor(null);
+    }
+  };
 
   const [projectData, setProjectData] = useState({
     projectName: '',
@@ -606,12 +754,21 @@ const Admin = () => {
             console.error(data.message);
           }
         } else if (location.pathname === '/admin/members') {
-          const [usersRes] = await Promise.all([fetch('/api/users', { headers })]);
+          const [usersRes, configRes] = await Promise.all([
+            fetch('/api/users', { headers }),
+            fetch('/api/credit-payout-config', { headers }),
+          ]);
           const usersData = await usersRes.json();
           if (usersRes.ok) {
             setMembers(usersData);
           } else {
             console.error(usersData.message);
+          }
+          if (configRes.ok) {
+            const cfgData = await configRes.json();
+            if (cfgData && cfgData.mode) {
+              setPayoutConfig(cfgData);
+            }
           }
           await refreshInternOfWeek();
         } else if (location.pathname === '/admin/reports') {
@@ -2376,17 +2533,43 @@ const Admin = () => {
                   onClick={() =>
                     exportToCsv(
                       'nexbyte_members.csv',
-                      ['Email', 'Role', 'InternType', 'Onboarding', 'Package', 'FeeINR', 'FeeStatus', 'StreakDays'],
-                      members.map((m) => [
-                        m.email,
-                        m.role,
-                        m.internType || '',
-                        m.internOnboardingStatus || '',
-                        m.internPackageTitle || '',
-                        m.internFeeAmountInINR ?? '',
-                        m.internFeeStatus || '',
-                        m.internCurrentStreak || 0,
-                      ])
+                      [
+                        'Email',
+                        'Role',
+                        'InternType',
+                        'Onboarding',
+                        'Package',
+                        'FeeINR',
+                        'FeeStatus',
+                        'StreakDays',
+                        'PerformanceScore%',
+                        'PayoutMultiplier%',
+                        'UnpaidCredits',
+                        'PaidCredits',
+                        'TotalCredits',
+                        'PayableAmountINR',
+                        'PaidAmountINR',
+                      ],
+                      members.map((m) => {
+                        const s = computeMemberPayoutSummary(m);
+                        return [
+                          m.email,
+                          m.role,
+                          m.internType || '',
+                          m.internOnboardingStatus || '',
+                          m.internPackageTitle || '',
+                          m.internFeeAmountInINR ?? '',
+                          m.internFeeStatus || '',
+                          m.internCurrentStreak || 0,
+                          s.score,
+                          s.multiplierPercent,
+                          s.unpaidCredits,
+                          s.paidCredits,
+                          s.totalCredits,
+                          s.payableAmountInINR,
+                          s.paidAmountInINR,
+                        ];
+                      })
                     )
                   }
                 >
@@ -2411,6 +2594,159 @@ const Admin = () => {
                   </button>
                 </div>
               </div>
+
+              <form
+                onSubmit={handleSavePayoutConfig}
+                className="iow-admin-card"
+                style={{ marginTop: '14px', marginBottom: '16px', display: 'block' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+                  <div>
+                    <div className="iow-admin-title" style={{ marginBottom: '2px' }}>
+                      Performance & Credit Payout Calculation
+                    </div>
+                    <div style={{ fontSize: '0.82rem', color: '#9ca3af' }}>
+                      Performance Score is auto-calculated from task completion rate & time efficiency. Configure how total credits convert into payable ₹ amount.
+                    </div>
+                  </div>
+                  <button type="submit" className="btn btn-primary" disabled={savingPayoutConfig}>
+                    {savingPayoutConfig ? 'Saving...' : 'Save Formula'}
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px', marginBottom: '12px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', marginBottom: '4px' }}>Calculation Mode</label>
+                    <select
+                      className="form-control"
+                      value={payoutConfig.mode || 'percentage'}
+                      onChange={(e) => setPayoutConfig((prev) => ({ ...prev, mode: e.target.value }))}
+                    >
+                      <option value="percentage">Direct Performance % (Credits × Rate × Perf%)</option>
+                      <option value="tiers">Performance Tiers / Slabs</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', marginBottom: '4px' }}>1 Credit Base Value (₹)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      className="form-control"
+                      value={payoutConfig.creditRateInINR ?? 1}
+                      onChange={(e) => setPayoutConfig((prev) => ({ ...prev, creditRateInINR: e.target.value }))}
+                    />
+                  </div>
+                  {payoutConfig.mode !== 'tiers' && (
+                    <>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.8rem', marginBottom: '4px' }}>Min Payout %</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="300"
+                          className="form-control"
+                          value={payoutConfig.minMultiplierPercent ?? 0}
+                          onChange={(e) => setPayoutConfig((prev) => ({ ...prev, minMultiplierPercent: e.target.value }))}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.8rem', marginBottom: '4px' }}>Max Payout %</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="300"
+                          className="form-control"
+                          value={payoutConfig.maxMultiplierPercent ?? 100}
+                          onChange={(e) => setPayoutConfig((prev) => ({ ...prev, maxMultiplierPercent: e.target.value }))}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {payoutConfig.mode === 'tiers' && (
+                  <div style={{ marginTop: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                      <strong style={{ fontSize: '0.85rem' }}>Performance Tiers (matched highest Min Score first)</strong>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                        onClick={() =>
+                          setPayoutConfig((prev) => ({
+                            ...prev,
+                            tiers: [...(prev.tiers || []), { minScore: 60, multiplierPercent: 80, label: 'Custom Tier' }],
+                          }))
+                        }
+                      >
+                        + Add Tier
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {(payoutConfig.tiers || []).map((tier, idx) => (
+                        <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.4fr auto', gap: '8px', alignItems: 'center' }}>
+                          <input
+                            type="number"
+                            min="0"
+                            max="150"
+                            className="form-control"
+                            placeholder="Min Score %"
+                            value={tier.minScore}
+                            onChange={(e) =>
+                              setPayoutConfig((prev) => ({
+                                ...prev,
+                                tiers: prev.tiers.map((t, i) => (i === idx ? { ...t, minScore: e.target.value } : t)),
+                              }))
+                            }
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            max="300"
+                            className="form-control"
+                            placeholder="Payout %"
+                            value={tier.multiplierPercent}
+                            onChange={(e) =>
+                              setPayoutConfig((prev) => ({
+                                ...prev,
+                                tiers: prev.tiers.map((t, i) => (i === idx ? { ...t, multiplierPercent: e.target.value } : t)),
+                              }))
+                            }
+                          />
+                          <input
+                            type="text"
+                            className="form-control"
+                            placeholder="Tier Label"
+                            value={tier.label}
+                            onChange={(e) =>
+                              setPayoutConfig((prev) => ({
+                                ...prev,
+                                tiers: prev.tiers.map((t, i) => (i === idx ? { ...t, label: e.target.value } : t)),
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            style={{ padding: '6px 10px', fontSize: '0.78rem' }}
+                            disabled={(payoutConfig.tiers || []).length <= 1}
+                            onClick={() =>
+                              setPayoutConfig((prev) => ({
+                                ...prev,
+                                tiers: prev.tiers.filter((_, i) => i !== idx),
+                              }))
+                            }
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </form>
+
               {successMessage && <p className="resource-message success">{successMessage}</p>}
               {errorMessage && <p className="resource-message error">{errorMessage}</p>}
               <table>
@@ -2423,12 +2759,16 @@ const Admin = () => {
                     <th>End Date</th>
                     <th>Acceptance Date</th>
                     <th>Payment</th>
+                    <th>Performance (Auto)</th>
+                    <th>Credits & Payout</th>
                     <th>Intern of Week</th>
                     <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {members.map((member) => (
+                  {members.map((member) => {
+                    const summary = computeMemberPayoutSummary(member);
+                    return (
                     <tr key={member._id}>
                       <td>{member.email}</td>
                       <td>{member.role}</td>
@@ -2446,6 +2786,36 @@ const Admin = () => {
                       <td>{member.role === 'intern' ? formatDate(member.internshipEndDate) : 'N/A'}</td>
                       <td>{formatDate(member.acceptanceDate)}</td>
                       <td>{formatPaymentStatus(member)}</td>
+                      <td>
+                        <div>
+                          <strong>{summary.score}%</strong>{' '}
+                          <span style={{ fontSize: '0.75rem', color: '#9ca3af' }}>({summary.tierLabel})</span>
+                        </div>
+                        <div style={{ fontSize: '0.76rem', color: '#9ca3af' }}>
+                          {summary.completedTasks}/{summary.totalTasks} tasks ({summary.completionRate}%)
+                        </div>
+                        {summary.efficiencyRatio != null && (
+                          <div style={{ fontSize: '0.74rem', color: '#9ca3af' }}>
+                            Efficiency: {summary.efficiencyRatio}x
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div>
+                          <strong>
+                            Payable: ₹{summary.payableAmountInINR.toLocaleString('en-IN')}
+                          </strong>
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: summary.unpaidCredits > 0 ? '#d97706' : '#6b7280' }}>
+                          Unpaid: {summary.unpaidCredits.toLocaleString('en-IN')} cr ({summary.multiplierPercent}%)
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: '#059669' }}>
+                          Paid: {summary.paidCredits.toLocaleString('en-IN')} cr (₹{summary.paidAmountInINR.toLocaleString('en-IN')})
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: '#9ca3af' }}>
+                          Total Credits: {summary.totalCredits.toLocaleString('en-IN')}
+                        </div>
+                      </td>
                       <td>
                         {member.role === 'intern' ? (
                           <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -2467,6 +2837,37 @@ const Admin = () => {
                       </td>
                       <td>
                         <button onClick={() => handleDeleteMember(member._id)} className="btn btn-danger">Delete</button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ marginLeft: '6px' }}
+                          onClick={() =>
+                            setCreditModal({
+                              open: true,
+                              userId: member._id,
+                              email: member.email,
+                              currentCredits: Number(member.credits || 0),
+                              type: 'adjustment',
+                              amount: '',
+                              reason: '',
+                            })
+                          }
+                        >
+                          Credits +/-
+                        </button>
+                        {summary.unpaidCredits > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ marginLeft: '6px' }}
+                            disabled={payingCreditsFor === member._id}
+                            onClick={() => handleMarkCreditsPaid(member)}
+                          >
+                            {payingCreditsFor === member._id
+                              ? 'Paying...'
+                              : `Pay Credits (₹${summary.payableAmountInINR.toLocaleString('en-IN')})`}
+                          </button>
+                        )}
                         {(member.role === 'intern' || member.role === 'user' || member.role === 'member') && (
                           <button onClick={() => handleShowInternReport(member._id)} className="btn btn-info">
                             {reportLoading && selectedInternForReport === member._id ? 'Loading...' : 'View Report'}
@@ -2549,7 +2950,8 @@ const Admin = () => {
                         )}
                       </td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -4145,6 +4547,85 @@ const Admin = () => {
                   }}
                 >
                   Save Deliverables
+                </button>
+              </div>
+            </div>
+          </Modal>
+        )}
+
+        {creditModal.open && (
+          <Modal
+            isOpen={creditModal.open}
+            onClose={() =>
+              setCreditModal({ open: false, userId: '', email: '', currentCredits: 0, type: 'adjustment', amount: '', reason: '' })
+            }
+            title={`Manage Credits — ${creditModal.email}`}
+          >
+            <div style={{ display: 'grid', gap: '12px' }}>
+              <p style={{ margin: 0 }}>
+                <strong>Current Balance:</strong> ₹{Number(creditModal.currentCredits || 0).toLocaleString('en-IN')}
+              </p>
+              <select
+                value={creditModal.type}
+                onChange={(e) => setCreditModal((prev) => ({ ...prev, type: e.target.value }))}
+              >
+                <option value="adjustment">Adjustment (Add / Deduct Bonus)</option>
+                <option value="redeemed">Mark Redeemed / Paid Out</option>
+              </select>
+              <input
+                type="number"
+                placeholder={creditModal.type === 'redeemed' ? 'Amount redeemed (₹)' : 'Amount (e.g. 500 or -200)'}
+                value={creditModal.amount}
+                onChange={(e) => setCreditModal((prev) => ({ ...prev, amount: e.target.value }))}
+              />
+              <input
+                type="text"
+                placeholder="Reason (e.g. Sprint bonus, Payout settled)"
+                value={creditModal.reason}
+                onChange={(e) => setCreditModal((prev) => ({ ...prev, reason: e.target.value }))}
+              />
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    setCreditModal({ open: false, userId: '', email: '', currentCredits: 0, type: 'adjustment', amount: '', reason: '' })
+                  }
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={creditSaving}
+                  onClick={async () => {
+                    try {
+                      setCreditSaving(true);
+                      const token = localStorage.getItem('token');
+                      const res = await fetch(`/api/admin/users/${creditModal.userId}/credits`, {
+                        method: 'POST',
+                        headers: { 'x-auth-token': token, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          amount: Number(creditModal.amount),
+                          type: creditModal.type,
+                          reason: creditModal.reason,
+                        }),
+                      });
+                      const updated = await res.json();
+                      if (!res.ok) {
+                        throw new Error(updated.message || 'Failed to update credits');
+                      }
+                      setMembers((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+                      setCreditModal({ open: false, userId: '', email: '', currentCredits: 0, type: 'adjustment', amount: '', reason: '' });
+                      setSuccessMessage(`Credits updated for ${updated.email}. New balance: ₹${updated.credits}`);
+                    } catch (err) {
+                      setErrorMessage(err.message || 'Failed to update credits');
+                    } finally {
+                      setCreditSaving(false);
+                    }
+                  }}
+                >
+                  {creditSaving ? 'Saving...' : 'Save Credits'}
                 </button>
               </div>
             </div>

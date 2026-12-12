@@ -11,6 +11,24 @@ const userSchema = new mongoose.Schema({
   bio: { type: String, trim: true },
   skills: [{ type: String }],
   credits: { type: Number, default: 0 },
+  paidCredits: { type: Number, default: 0 },
+  paidAmountInINR: { type: Number, default: 0 },
+  creditHistory: [
+    {
+      amount: { type: Number, required: true },
+      type: {
+        type: String,
+        enum: ['earned', 'reversed', 'adjustment', 'redeemed'],
+        default: 'earned',
+      },
+      reason: { type: String, trim: true },
+      payoutAmountInINR: { type: Number },
+      performanceScore: { type: Number },
+      taskId: { type: mongoose.Schema.Types.ObjectId, ref: 'Task' },
+      createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      date: { type: Date, default: Date.now },
+    },
+  ],
   settings: {
     emailNotifications: { type: Boolean, default: true },
     pushNotifications: { type: Boolean, default: false },

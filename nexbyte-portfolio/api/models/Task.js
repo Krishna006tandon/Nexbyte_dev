@@ -43,6 +43,14 @@ const TaskSchema = new Schema({
     type: Schema.Types.ObjectId,
     ref: 'User'
   },
+  createdBy: {
+    type: Schema.Types.ObjectId,
+    ref: 'User'
+  },
+  isCustomTask: {
+    type: Boolean,
+    default: false
+  },
   comments: [
     {
       body: { type: String, required: true },
@@ -73,6 +81,14 @@ const TaskSchema = new Schema({
   },
   completedAt: {
     type: Date,
+  },
+  creditsAwarded: {
+    type: Boolean,
+    default: false
+  },
+  creditsAwardedAmount: {
+    type: Number,
+    default: 0
   },
   prUrl: {
     type: String,

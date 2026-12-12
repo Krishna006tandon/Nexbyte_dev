@@ -1,22 +1,249 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { useAuth } from '../context/AuthContext';
 import './Member.css';
 
+const MEMBER_STATUS_OPTIONS = [
+  { value: 'pending', label: 'Pending' },
+  { value: 'To Do', label: 'To Do' },
+  { value: 'in-progress', label: 'In Progress' },
+  { value: 'review', label: 'Submit for Review' },
+  { value: 'testing', label: 'Testing' },
+  { value: 'on-hold', label: 'On Hold' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
+
+const ADMIN_STATUS_OPTIONS = [
+  ...MEMBER_STATUS_OPTIONS,
+  { value: 'completed', label: 'Completed (Award Credits)' },
+  { value: 'approved', label: 'Approved (Award Credits)' },
+];
+
+const COMPLETED_STATUSES = new Set(['done', 'completed', 'approved']);
+const IN_PROGRESS_STATUSES = new Set(['in progress', 'in-progress', 'review', 'under review', 'needs review', 'testing']);
+const PENDING_STATUSES = new Set(['pending', 'to do', 'todo', 'backlog', 'on-hold', 'on hold', 'defect']);
+
+function getStatusBucket(status) {
+  const normalized = String(status || '').trim().toLowerCase();
+  if (COMPLETED_STATUSES.has(normalized)) return 'completed';
+  if (IN_PROGRESS_STATUSES.has(normalized)) return 'in_progress';
+  if (PENDING_STATUSES.has(normalized)) return 'pending';
+  return 'other';
+}
+
+function normalizeSelectStatus(status, options = ADMIN_STATUS_OPTIONS) {
+  const s = String(status || '').trim();
+  const exact = options.find((opt) => opt.value.toLowerCase() === s.toLowerCase());
+  if (exact) return exact.value;
+  if (s.toLowerCase() === 'done') return 'completed';
+  if (s.toLowerCase() === 'todo' || s.toLowerCase() === 'backlog') return 'To Do';
+  if (s.toLowerCase() === 'needs review' || s.toLowerCase() === 'under review') return 'review';
+  return 'pending';
+}
+
+function computeProgressStats(taskList) {
+  const list = Array.isArray(taskList) ? taskList : [];
+  let completedTasks = 0;
+  let inProgressTasks = 0;
+  let pendingTasks = 0;
+  let overdueTasks = 0;
+  let earnedRewards = 0;
+  let pendingReviewCredits = 0;
+  let totalTrackedSeconds = 0;
+  const now = new Date();
+
+  list.forEach((task) => {
+    const normalized = String(task.status || '').trim().toLowerCase();
+    const bucket = getStatusBucket(task.status);
+    const reward = Number(task.reward_amount_in_INR || 0);
+
+    if (bucket === 'completed') {
+      completedTasks += 1;
+      earnedRewards += reward;
+    } else if (bucket === 'in_progress') {
+      inProgressTasks += 1;
+      if (['review', 'under review', 'needs review', 'testing'].includes(normalized)) {
+        pendingReviewCredits += reward;
+      }
+    } else if (bucket === 'pending') {
+      pendingTasks += 1;
+    }
+
+    if (bucket !== 'completed' && normalized !== 'cancelled') {
+      if (task.dueDate && new Date(task.dueDate) < now) {
+        overdueTasks += 1;
+      }
+    }
+
+    totalTrackedSeconds += Number(task.totalActiveSeconds || 0);
+  });
+
+  const totalTasks = list.length;
+  const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
+  return {
+    completedTasks,
+    inProgressTasks,
+    pendingTasks,
+    overdueTasks,
+    earnedRewards,
+    pendingReviewCredits,
+    totalTrackedSeconds,
+    totalTasks,
+    completionRate,
+  };
+}
+
+function formatDuration(seconds) {
+  const total = Math.max(0, Number(seconds || 0));
+  if (total === 0) return '0m';
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  return `${mins}m`;
+}
+
+function getStatusColor(status) {
+  const s = String(status || '').trim().toLowerCase();
+  if (COMPLETED_STATUSES.has(s)) return '#059669';
+  if (s === 'in progress' || s === 'in-progress') return '#0284c7';
+  if (s === 'review' || s === 'under review' || s === 'needs review') return '#d97706';
+  if (s === 'testing') return '#6d28d9';
+  if (s === 'on-hold' || s === 'on hold') return '#b45309';
+  if (s === 'cancelled' || s === 'defect') return '#dc2626';
+  return '#5e6065';
+}
+
+function getPriorityColor(priority) {
+  switch (String(priority || '').toLowerCase()) {
+    case 'high':
+      return '#dc2626';
+    case 'medium':
+      return '#d97706';
+    case 'low':
+      return '#059669';
+    default:
+      return '#5e6065';
+  }
+}
+
 const Member = () => {
+  const { logout, setUser: setAuthUser } = useAuth();
+  const navigate = useNavigate();
+
   const [userData, setUserData] = useState(null);
   const [tasks, setTasks] = useState([]);
+  const [resources, setResources] = useState([]);
+  const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState(null);
   const [activeSection, setActiveSection] = useState('dashboard');
-  const [progressData, setProgressData] = useState({
-    completedTasks: 0,
-    inProgressTasks: 0,
-    pendingTasks: 0,
-    totalTasks: 0,
-    completionRate: 0
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Task filters
+  const [taskSearch, setTaskSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [priorityFilter, setPriorityFilter] = useState('all');
+  const [updatingTaskId, setUpdatingTaskId] = useState(null);
+
+  // Resource filter
+  const [resourceSearch, setResourceSearch] = useState('');
+
+  // Task Detail Modal (comments + PR/Demo URLs)
+  const [selectedTask, setSelectedTask] = useState(null);
+  const [deliverablesForm, setDeliverablesForm] = useState({ prUrl: '', demoUrl: '' });
+  const [savingDeliverables, setSavingDeliverables] = useState(false);
+  const [newComment, setNewComment] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
+
+  // Profile Edit Modal
+  const [showEditProfile, setShowEditProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    firstName: '',
+    lastName: '',
+    phone: '',
+    bio: '',
+    skills: '',
   });
-  const navigate = useNavigate();
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // Change Password Modal
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  // Add Custom Task Modal
+  const [showCustomTaskModal, setShowCustomTaskModal] = useState(false);
+  const [customTaskForm, setCustomTaskForm] = useState({
+    title: '',
+    description: '',
+    credits: '',
+    estimated_effort_hours: '2',
+    priority: 'medium',
+    dueDate: '',
+  });
+  const [creatingTask, setCreatingTask] = useState(false);
+
+  const showBanner = useCallback((type, text) => {
+    setFeedback({ type, text });
+    setTimeout(() => {
+      setFeedback((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  }, []);
+
+  const loadWorkspaceData = useCallback(async (userObj, isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    try {
+      const token = localStorage.getItem('token');
+      const headers = { 'x-auth-token': token };
+
+      const [tasksRes, resourcesRes, notifRes, profileRes] = await Promise.allSettled([
+        axios.get('/api/tasks/my-tasks', { headers }),
+        axios.get('/api/resources', { headers }),
+        axios.get('/api/user/notifications', { headers }),
+        isRefresh ? axios.get('/api/profile', { headers }) : Promise.resolve(null),
+      ]);
+
+      if (isRefresh && profileRes.status === 'fulfilled' && profileRes.value?.data) {
+        const updatedProfile = {
+          ...profileRes.value.data,
+          role: String(profileRes.value.data.role || userObj?.role || 'member').toLowerCase(),
+        };
+        setUserData(updatedProfile);
+        setAuthUser?.(updatedProfile);
+      }
+
+      if (tasksRes.status === 'fulfilled' && Array.isArray(tasksRes.value.data)) {
+        const currentUserId = String(userObj?._id || userObj?.id || '');
+        const filtered = tasksRes.value.data.filter((t) => {
+          const assignedId = String(t.assignedTo?._id || t.assignedTo || '');
+          return assignedId && assignedId === currentUserId;
+        });
+        setTasks(filtered);
+      } else {
+        setTasks([]);
+      }
+
+      if (resourcesRes.status === 'fulfilled' && Array.isArray(resourcesRes.value.data)) {
+        setResources(resourcesRes.value.data);
+      }
+
+      if (notifRes.status === 'fulfilled' && Array.isArray(notifRes.value.data?.items)) {
+        setNotifications(notifRes.value.data.items);
+      }
+    } catch (err) {
+      showBanner('error', 'Failed to refresh workspace data.');
+    } finally {
+      if (isRefresh) setRefreshing(false);
+    }
+  }, [showBanner, setAuthUser]);
 
   useEffect(() => {
     const fetchUserData = async () => {
@@ -28,302 +255,314 @@ const Member = () => {
         }
 
         const res = await axios.get('/api/profile', {
-          headers: {
-            'x-auth-token': token
-          }
+          headers: { 'x-auth-token': token },
         });
 
-        // Ensure we have valid user data
         if (!res.data || !res.data.role) {
           throw new Error('Invalid user data received');
         }
 
-        // Define all valid roles that can access the member dashboard
-        const allowedRoles = ['admin', 'member', 'intern'];
-        
-        // Check if user has an authorized role
+        const allowedRoles = ['admin', 'member'];
         const userRole = res.data.role.toLowerCase();
-        
+
         if (!allowedRoles.includes(userRole)) {
-          console.warn(`Access denied for role: ${userRole}. Redirecting to home.`);
           navigate('/');
           return;
         }
 
-        // Update user data with the role
-        setUserData({
-          ...res.data,
-          role: userRole // Ensure consistent casing
+        const normalizedUser = { ...res.data, role: userRole };
+        setUserData(normalizedUser);
+        setProfileForm({
+          firstName: normalizedUser.firstName || '',
+          lastName: normalizedUser.lastName || '',
+          phone: normalizedUser.phone || '',
+          bio: normalizedUser.bio || '',
+          skills: Array.isArray(normalizedUser.skills) ? normalizedUser.skills.join(', ') : '',
         });
+        await loadWorkspaceData(normalizedUser, false);
         setLoading(false);
-        
       } catch (err) {
-        console.error('Error fetching user data:', err);
-        setError('Failed to fetch user data. Please try logging in again.');
+        setError('Failed to load your Member workspace. Please log in again.');
         setLoading(false);
-        // Redirect to login on error
-        localStorage.removeItem('token');
+        logout();
         navigate('/login');
       }
     };
 
     fetchUserData();
-  }, [navigate]);
+  }, [navigate, logout, loadWorkspaceData]);
 
-  useEffect(() => {
-    const fetchTasks = async () => {
-      try {
-        const token = localStorage.getItem('token');
-        console.log('DEBUG: Member fetching tasks with token:', !!token);
-        
-        // First try: Member-specific endpoint
-        let res = await axios.get('/api/tasks/my-tasks', {
-          headers: {
-            'x-auth-token': token
-          }
-        }).catch(async () => {
-          console.log('DEBUG: my-tasks endpoint failed, trying general tasks endpoint...');
-          // Fallback: General tasks endpoint
-          return await axios.get('/api/tasks', {
-            headers: {
-              'x-auth-token': token
-            }
-          });
-        });
+  const progressData = useMemo(() => computeProgressStats(tasks), [tasks]);
 
-        const tasksData = res.data;
-        console.log('DEBUG: Member tasks fetched:', tasksData);
-        
-        // Filter tasks assigned to current user
-        const assignedTasks = tasksData.filter(task => {
-          // Check if task is assigned to current user
-          const assignedToId = task.assignedTo?._id || task.assignedTo;
-          const userId = userData?._id || userData.id;
-          return !assignedToId || assignedToId === userId;
-        });
-        
-        console.log('DEBUG: Filtered assigned tasks for user:', assignedTasks);
-        setTasks(assignedTasks);
-        
-        // Calculate progress data based on assigned tasks only
-        const completedTasks = assignedTasks.filter(t => t.status === 'Done' || t.status === 'completed' || t.status === 'approved').length;
-        const inProgressTasks = assignedTasks.filter(t => t.status === 'In Progress' || t.status === 'in-progress' || t.status === 'review' || t.status === 'testing').length;
-        const pendingTasks = assignedTasks.filter(t => t.status === 'Pending' || t.status === 'pending' || t.status === 'on-hold').length;
-        const totalTasks = assignedTasks.length;
-        const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-        
-        setProgressData({
-          completedTasks,
-          inProgressTasks,
-          pendingTasks,
-          totalTasks,
-          completionRate
-        });
-      } catch (err) {
-        console.error('DEBUG: Failed to fetch member tasks:', err);
-        // Set empty tasks on error
-        setTasks([]);
-        setProgressData({
-          completedTasks: 0,
-          inProgressTasks: 0,
-          pendingTasks: 0,
-          totalTasks: 0,
-          completionRate: 0
-        });
+  const filteredTasks = useMemo(() => {
+    const query = taskSearch.trim().toLowerCase();
+    const now = new Date();
+    return tasks.filter((task) => {
+      const bucket = getStatusBucket(task.status);
+      const isOverdue =
+        bucket !== 'completed' &&
+        String(task.status || '').toLowerCase() !== 'cancelled' &&
+        task.dueDate &&
+        new Date(task.dueDate) < now;
+
+      if (statusFilter === 'overdue' && !isOverdue) return false;
+      if (statusFilter !== 'all' && statusFilter !== 'overdue' && bucket !== statusFilter) return false;
+
+      if (priorityFilter !== 'all' && String(task.priority || '').toLowerCase() !== priorityFilter) {
+        return false;
       }
-    };
 
-    if (userData) {
-      fetchTasks();
-    }
-  }, [userData]);
+      if (query) {
+        const hay = `${task.title || ''} ${task.description || ''} ${task.project?.projectName || ''} ${task.client?.clientName || ''}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+  }, [tasks, taskSearch, statusFilter, priorityFilter]);
+
+  const filteredResources = useMemo(() => {
+    const query = resourceSearch.trim().toLowerCase();
+    if (!query) return resources;
+    return resources.filter((resItem) => {
+      const hay = `${resItem.title || ''} ${resItem.description || ''} ${resItem.category || ''} ${(resItem.tags || []).join(' ')}`.toLowerCase();
+      return hay.includes(query);
+    });
+  }, [resources, resourceSearch]);
 
   const handleLogout = () => {
-    localStorage.removeItem('token');
+    logout();
     navigate('/login');
   };
 
+  const handleSectionSelect = (section) => {
+    setActiveSection(section);
+    setMobileMenuOpen(false);
+  };
+
   const handleTaskStatusUpdate = async (taskId, newStatus) => {
+    const token = localStorage.getItem('token');
+    setUpdatingTaskId(taskId);
     try {
-      const token = localStorage.getItem('token');
-      console.log('DEBUG: Member updating task:', taskId, 'to status:', newStatus);
-      
-      // Try member-specific endpoint first
-      let response = await fetch(`/api/member/tasks/${taskId}`, {
+      const response = await fetch(`/api/member/tasks/${taskId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'x-auth-token': token
+          'x-auth-token': token,
         },
-        body: JSON.stringify({ status: newStatus })
+        body: JSON.stringify({ status: newStatus }),
       });
-      
-      console.log('DEBUG: Member endpoint response status:', response.status);
-      
-      // If member endpoint fails, try direct task update
-      if (!response.ok && response.status === 403) {
-        console.log('DEBUG: Member endpoint failed, trying direct task update...');
-        response = await fetch(`/api/tasks/${taskId}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-auth-token': token
-          },
-          body: JSON.stringify({ status: newStatus })
-        });
-        console.log('DEBUG: Direct update response status:', response.status);
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || 'Failed to update task status');
       }
-      
-      // If member endpoint fails, try status update endpoint
-      if (!response.ok && (response.status === 403 || response.status === 404)) {
-        console.log('DEBUG: Member endpoint failed, trying status update endpoint...');
-        response = await fetch(`/api/tasks/${taskId}/status`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-auth-token': token
-          },
-          body: JSON.stringify({ status: newStatus })
-        });
-        console.log('DEBUG: Status update endpoint response status:', response.status);
+
+      setTasks((prev) => prev.map((t) => (t._id === taskId ? data : t)));
+      if (selectedTask?._id === taskId) {
+        setSelectedTask(data);
       }
-      
-      if (response.ok) {
-        setTasks(tasks.map(task => 
-          task._id === taskId ? { ...task, status: newStatus } : task
-        ));
-        
-        // Update progress data
-        const updatedTasks = tasks.map(task => 
-          task._id === taskId ? { ...task, status: newStatus } : task
-        );
-        const completedTasks = updatedTasks.filter(t => t.status === 'Done' || t.status === 'completed' || t.status === 'approved').length;
-        const inProgressTasks = updatedTasks.filter(t => t.status === 'In Progress' || t.status === 'in-progress' || t.status === 'review' || t.status === 'testing').length;
-        const pendingTasks = updatedTasks.filter(t => t.status === 'Pending' || t.status === 'pending' || t.status === 'on-hold').length;
-        const totalTasks = updatedTasks.length;
-        const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-        
-        setProgressData({
-          completedTasks,
-          inProgressTasks,
-          pendingTasks,
-          totalTasks,
-          completionRate
-        });
-        
-        alert('✅ Task status saved to backend successfully!');
-      } else {
-        const errorData = await response.json().catch(() => ({}));
-        console.error('All update attempts failed:', response.status, errorData);
-        
-        // If all API endpoints fail, update locally and show appropriate message
-        if (response.status === 403 || response.status === 404) {
-          console.log('DEBUG: All endpoints failed, updating locally...');
-          setTasks(tasks.map(task => 
-            task._id === taskId ? { ...task, status: newStatus } : task
-          ));
-          
-          // Update progress data locally
-          const updatedTasks = tasks.map(task => 
-            task._id === taskId ? { ...task, status: newStatus } : task
-          );
-          const completedTasks = updatedTasks.filter(t => t.status === 'Done' || t.status === 'completed' || t.status === 'approved').length;
-          const inProgressTasks = updatedTasks.filter(t => t.status === 'In Progress' || t.status === 'in-progress' || t.status === 'review' || t.status === 'testing').length;
-          const pendingTasks = updatedTasks.filter(t => t.status === 'Pending' || t.status === 'pending' || t.status === 'on-hold').length;
-          const totalTasks = updatedTasks.length;
-          const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-          
-          setProgressData({
-            completedTasks,
-            inProgressTasks,
-            pendingTasks,
-            totalTasks,
-            completionRate
-          });
-          
-          alert('⚠️ Backend save failed - updated locally only');
-        } else {
-          alert(`❌ Failed to update task: ${errorData.message || errorData.error || 'Permission denied'}`);
-        }
+      if (['completed', 'done', 'approved'].includes(String(data.status || '').toLowerCase())) {
+        await loadWorkspaceData(userData, true);
       }
+      showBanner('success', `Task status updated to "${data.status}".`);
     } catch (err) {
-      console.error('Error updating task:', err);
-      alert('❌ Error updating task status');
+      showBanner('error', err.message || 'Could not save task status.');
+    } finally {
+      setUpdatingTaskId(null);
     }
   };
 
+  const openTaskModal = (task) => {
+    setSelectedTask(task);
+    setDeliverablesForm({
+      prUrl: task.prUrl || '',
+      demoUrl: task.demoUrl || '',
+    });
+    setNewComment('');
+  };
 
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'completed': 
-      case 'Done': 
-      case 'approved': return '#27ae60';
-      case 'in-progress': 
-      case 'In Progress': return '#3498db';
-      case 'review': 
-      case 'Under Review': return '#f39c12';
-      case 'testing': 
-      case 'Testing': return '#6610f2';
-      case 'pending': 
-      case 'Pending': return '#f39c12';
-      case 'on-hold': 
-      case 'On Hold': return '#ffc107';
-      case 'cancelled': 
-      case 'Cancelled': return '#dc3545';
-      default: return '#95a5a6';
+  const handleSaveDeliverables = async (e) => {
+    e.preventDefault();
+    if (!selectedTask) return;
+    setSavingDeliverables(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`/api/member/tasks/${selectedTask._id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-token': token,
+        },
+        body: JSON.stringify({
+          prUrl: deliverablesForm.prUrl,
+          demoUrl: deliverablesForm.demoUrl,
+        }),
+      });
+      const updated = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(updated.message || 'Failed to save deliverable links');
+      }
+      setTasks((prev) => prev.map((t) => (t._id === selectedTask._id ? updated : t)));
+      setSelectedTask(updated);
+      showBanner('success', 'Deliverable links saved successfully.');
+    } catch (err) {
+      showBanner('error', err.message || 'Failed to save deliverable links.');
+    } finally {
+      setSavingDeliverables(false);
     }
   };
-  
-  const ProgressBar = ({ percentage }) => (
-    <div className="progress-bar-container">
-      <div 
-        className="progress-bar" 
-        style={{ width: `${percentage}%` }}
-      >
-        {percentage}%
-      </div>
-    </div>
-  );
-  
-  const renderProgressReport = () => (
-    <div className="progress-report">
-      <h3>Your Progress</h3>
-      <div className="progress-stats">
-        <div className="stat-item">
-          <span className="stat-value">{progressData.completedTasks}</span>
-          <span className="stat-label">Completed</span>
-        </div>
-        <div className="stat-item">
-          <span className="stat-value">{progressData.inProgressTasks}</span>
-          <span className="stat-label">In Progress</span>
-        </div>
-        <div className="stat-item">
-          <span className="stat-value">{progressData.pendingTasks}</span>
-          <span className="stat-label">Pending</span>
-        </div>
-      </div>
-      <div className="progress-summary">
-        <div className="progress-header">
-          <span>Task Completion</span>
-          <span>{progressData.completionRate}%</span>
-        </div>
-        <ProgressBar percentage={progressData.completionRate} />
-      </div>
-    </div>
-  );
 
-  const getPriorityColor = (priority) => {
-    switch (priority) {
-      case 'High': return '#e74c3c';
-      case 'Medium': return '#f39c12';
-      case 'Low': return '#27ae60';
-      default: return '#95a5a6';
+  const handleAddComment = async (e) => {
+    e.preventDefault();
+    if (!selectedTask || !newComment.trim()) return;
+    setPostingComment(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`/api/tasks/${selectedTask._id}/comments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-token': token,
+        },
+        body: JSON.stringify({ body: newComment.trim() }),
+      });
+      const updated = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(updated.message || 'Failed to post comment');
+      }
+      setTasks((prev) =>
+        prev.map((t) => (t._id === selectedTask._id ? { ...t, comments: updated.comments } : t))
+      );
+      setSelectedTask((prev) => (prev ? { ...prev, comments: updated.comments } : prev));
+      setNewComment('');
+      showBanner('success', 'Comment added.');
+    } catch (err) {
+      showBanner('error', err.message || 'Could not post comment.');
+    } finally {
+      setPostingComment(false);
     }
   };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    try {
+      const token = localStorage.getItem('token');
+      const skillsArray = profileForm.skills
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const res = await axios.put(
+        '/api/profile',
+        {
+          firstName: profileForm.firstName.trim(),
+          lastName: profileForm.lastName.trim(),
+          phone: profileForm.phone.trim(),
+          bio: profileForm.bio.trim(),
+          skills: skillsArray,
+        },
+        { headers: { 'x-auth-token': token } }
+      );
+
+      const updated = {
+        ...res.data,
+        role: (res.data.role || userData.role).toLowerCase(),
+        performanceMetrics: userData?.performanceMetrics,
+      };
+      setUserData(updated);
+      setAuthUser?.(updated);
+      setShowEditProfile(false);
+      showBanner('success', 'Profile updated successfully.');
+    } catch (err) {
+      showBanner('error', err.response?.data?.message || 'Failed to update profile.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    if (passwordForm.newPassword.length < 6) {
+      showBanner('error', 'New password must be at least 6 characters.');
+      return;
+    }
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      showBanner('error', 'New password and confirm password do not match.');
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await axios.put(
+        '/api/profile/change-password',
+        {
+          currentPassword: passwordForm.currentPassword,
+          newPassword: passwordForm.newPassword,
+        },
+        { headers: { 'x-auth-token': token } }
+      );
+      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setShowPasswordModal(false);
+      showBanner('success', res.data?.message || 'Password updated successfully.');
+    } catch (err) {
+      showBanner('error', err.response?.data?.message || 'Failed to change password.');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const handleCreateCustomTask = async (e) => {
+    e.preventDefault();
+    setCreatingTask(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch('/api/member/tasks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-token': token,
+        },
+        body: JSON.stringify({
+          title: customTaskForm.title,
+          description: customTaskForm.description,
+          credits: Number(customTaskForm.credits || 0),
+          estimated_effort_hours: Number(customTaskForm.estimated_effort_hours || 1),
+          priority: customTaskForm.priority,
+          dueDate: customTaskForm.dueDate || undefined,
+        }),
+      });
+      const created = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(created.message || 'Failed to create custom task');
+      }
+      setTasks((prev) => [created, ...prev]);
+      setCustomTaskForm({
+        title: '',
+        description: '',
+        credits: '',
+        estimated_effort_hours: '2',
+        priority: 'medium',
+        dueDate: '',
+      });
+      setShowCustomTaskModal(false);
+      setActiveSection('tasks');
+      showBanner('success', 'Custom task created! Submit it for review once done to earn credits.');
+    } catch (err) {
+      showBanner('error', err.message || 'Could not create custom task.');
+    } finally {
+      setCreatingTask(false);
+    }
+  };
+
+  const displayName =
+    [userData?.firstName, userData?.lastName].filter(Boolean).join(' ') ||
+    userData?.name ||
+    userData?.email;
 
   if (loading) {
-    return <div className="loading">Loading...</div>;
+    return <div className="loading">Loading Member Workspace...</div>;
   }
 
   if (error) {
@@ -332,155 +571,504 @@ const Member = () => {
 
   return (
     <div className="member-container">
-      <div className="member-sidebar">
+      <aside className={`member-sidebar ${mobileMenuOpen ? 'open' : ''}`}>
         <div className="sidebar-header">
-          <h3>NexByte Portal</h3>
+          <img src="/nexbyte-logo.png" alt="Nexbyte Core" className="member-sidebar-logo" />
+          <span className="sidebar-subtitle">Member Workspace</span>
         </div>
         <nav className="sidebar-nav">
           <ul>
             <li className={activeSection === 'dashboard' ? 'active' : ''}>
-              <a href="#dashboard" onClick={() => setActiveSection('dashboard')}>Dashboard</a>
-            </li>
-            <li className={activeSection === 'profile' ? 'active' : ''}>
-              <a href="#profile" onClick={() => setActiveSection('profile')}>My Profile</a>
+              <button type="button" onClick={() => handleSectionSelect('dashboard')}>
+                Dashboard
+              </button>
             </li>
             <li className={activeSection === 'tasks' ? 'active' : ''}>
-              <a href="#tasks" onClick={() => setActiveSection('tasks')}>My Tasks</a>
+              <button type="button" onClick={() => handleSectionSelect('tasks')}>
+                My Tasks
+                {tasks.length > 0 && <span className="nav-count">{tasks.length}</span>}
+              </button>
             </li>
             <li className={activeSection === 'progress' ? 'active' : ''}>
-              <a href="#progress" onClick={() => setActiveSection('progress')}>Progress Report</a>
+              <button type="button" onClick={() => handleSectionSelect('progress')}>
+                Progress Report
+              </button>
+            </li>
+            <li className={activeSection === 'credits' ? 'active' : ''}>
+              <button type="button" onClick={() => handleSectionSelect('credits')}>
+                Credits &amp; Rewards
+                <span className="nav-count">₹{Number(userData?.credits || 0).toLocaleString('en-IN')}</span>
+              </button>
+            </li>
+            <li className={activeSection === 'resources' ? 'active' : ''}>
+              <button type="button" onClick={() => handleSectionSelect('resources')}>
+                Resources
+              </button>
+            </li>
+            <li className={activeSection === 'profile' ? 'active' : ''}>
+              <button type="button" onClick={() => handleSectionSelect('profile')}>
+                My Profile
+              </button>
             </li>
           </ul>
         </nav>
         <div className="sidebar-footer">
-          <button onClick={handleLogout} className="logout-btn">
+          <button type="button" onClick={handleLogout} className="logout-btn">
             Logout
           </button>
         </div>
-      </div>
+      </aside>
 
-      <div className="member-main-content">
+      <main className="member-main-content">
         <div className="member-header">
-          <h1>Member Dashboard</h1>
+          <div className="member-header-left">
+            <button
+              type="button"
+              className="mobile-sidebar-toggle"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+            >
+              {mobileMenuOpen ? 'Close Menu' : 'Menu'}
+            </button>
+            <h1>Member Dashboard</h1>
+          </div>
           <div className="user-info">
-            <span>Welcome, {userData?.email}</span>
+            <button
+              type="button"
+              className="refresh-btn"
+              onClick={() => loadWorkspaceData(userData, true)}
+              disabled={refreshing}
+            >
+              {refreshing ? 'Refreshing...' : 'Refresh'}
+            </button>
+            <span>Welcome, {displayName}</span>
             <span className="role-badge">{userData?.role}</span>
-
           </div>
         </div>
+
+        {feedback && (
+          <div className={`member-feedback ${feedback.type}`}>
+            <span>{feedback.text}</span>
+            <button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss message">
+              &times;
+            </button>
+          </div>
+        )}
 
         <div className="dashboard-content">
           {activeSection === 'dashboard' && (
             <>
               <div className="welcome-card">
-                <h2>Welcome to NexByte!</h2>
-                <p>This is your personal dashboard. Here you can manage your profile, view your tasks, and stay updated with your activities.</p>
+                <h2>Welcome back, {displayName}!</h2>
+                <p>
+                  Track your assigned tasks, submit PR/demo deliverables, collaborate via task comments,
+                  and monitor your completion metrics in one workspace.
+                </p>
+              </div>
+
+              {notifications.length > 0 && (
+                <div className="member-alerts-strip">
+                  {notifications.map((n) => (
+                    <div key={n.id} className={`member-alert-card ${n.type || 'info'}`}>
+                      <div>
+                        <strong>{n.title}</strong>
+                        <p>{n.message}</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="action-btn-outline"
+                        onClick={() => {
+                          setActiveSection('tasks');
+                          setStatusFilter(n.id === 'member-overdue' ? 'overdue' : 'all');
+                        }}
+                      >
+                        View Tasks
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="stats-grid" style={{ marginBottom: '24px' }}>
+                <div className="stat-card">
+                  <h4>Total Tasks</h4>
+                  <p className="stat-number">{progressData.totalTasks}</p>
+                </div>
+                <div className="stat-card">
+                  <h4>In Progress</h4>
+                  <p className="stat-number">{progressData.inProgressTasks}</p>
+                </div>
+                <div className="stat-card">
+                  <h4>Completed</h4>
+                  <p className="stat-number">{progressData.completedTasks}</p>
+                </div>
+                <div className="stat-card">
+                  <h4>Earned Rewards</h4>
+                  <p className="stat-number">₹{progressData.earnedRewards.toLocaleString('en-IN')}</p>
+                </div>
               </div>
 
               <div className="info-grid">
                 <div className="info-card">
-                  <h3>Profile Information</h3>
+                  <h3>Profile Summary</h3>
                   <div className="profile-details">
+                    <p><strong>Name:</strong> {displayName}</p>
                     <p><strong>Email:</strong> {userData?.email}</p>
                     <p><strong>Role:</strong> {userData?.role}</p>
-                    <p><strong>Member Since:</strong> {userData?.createdAt ? new Date(userData.createdAt).toLocaleDateString() : 'N/A'}</p>
+                    <p><strong>Unpaid Credits:</strong> {Number(userData?.credits || 0).toLocaleString('en-IN')} cr</p>
+                    <p><strong>Paid Credits:</strong> {Number(userData?.paidCredits || 0).toLocaleString('en-IN')} cr (₹{Number(userData?.paidAmountInINR || 0).toLocaleString('en-IN')})</p>
+                    <p>
+                      <strong>Payable Amount (Est.):</strong>{' '}
+                      ₹{Number(userData?.performanceMetrics?.unpaidPayableAmountInINR ?? 0).toLocaleString('en-IN')}{' '}
+                      <span style={{ fontSize: '0.8rem', color: '#5e6065' }}>
+                        ({Number(userData?.performanceMetrics?.multiplierPercent ?? 0)}% payout)
+                      </span>
+                    </p>
+                    <p>
+                      <strong>Member Since:</strong>{' '}
+                      {userData?.createdAt ? new Date(userData.createdAt).toLocaleDateString('en-IN') : 'N/A'}
+                    </p>
                   </div>
                 </div>
 
                 <div className="info-card">
-                  <h3>Task Overview</h3>
+                  <h3>Work &amp; Progress</h3>
                   <div className="task-stats">
-                    <p><strong>Total Tasks:</strong> {tasks.length}</p>
-                    <p><strong>Pending:</strong> {tasks.filter(t => t.status === 'Pending' || t.status === 'pending' || t.status === 'on-hold').length}</p>
-                    <p><strong>In Progress:</strong> {tasks.filter(t => t.status === 'In Progress' || t.status === 'in-progress' || t.status === 'review' || t.status === 'testing').length}</p>
-                    <p><strong>Completed:</strong> {tasks.filter(t => t.status === 'Done' || t.status === 'completed' || t.status === 'approved').length}</p>
+                    <p><strong>Pending / To Do:</strong> {progressData.pendingTasks}</p>
+                    <p><strong>Overdue:</strong> {progressData.overdueTasks}</p>
+                    <p><strong>Completion Rate:</strong> {progressData.completionRate}%</p>
+                    <p>
+                      <strong>Auto Performance Score:</strong>{' '}
+                      {Number(userData?.performanceMetrics?.performanceScore ?? progressData.completionRate)}%
+                      {userData?.performanceMetrics?.performanceTierLabel
+                        ? ` (${userData.performanceMetrics.performanceTierLabel})`
+                        : ''}
+                    </p>
+                    <p><strong>Active Time Logged:</strong> {formatDuration(progressData.totalTrackedSeconds)}</p>
                   </div>
                 </div>
-
-                {userData?.role === 'intern' && (
-                  <div className="info-card">
-                    <h3>Internship Details</h3>
-                    <div className="internship-details">
-                      <p><strong>Start Date:</strong> {userData?.internshipStartDate ? new Date(userData.internshipStartDate).toLocaleDateString() : 'Not set'}</p>
-                      <p><strong>End Date:</strong> {userData?.internshipEndDate ? new Date(userData.internshipEndDate).toLocaleDateString() : 'Not set'}</p>
-                      <p><strong>Acceptance Date:</strong> {userData?.acceptanceDate ? new Date(userData.acceptanceDate).toLocaleDateString() : 'Not set'}</p>
-                      {userData?.offerLetter && (
-                        <button className="action-btn">View Offer Letter</button>
-                      )}
-                    </div>
-                  </div>
-                )}
               </div>
             </>
           )}
 
           {activeSection === 'tasks' && (
             <div className="tasks-section">
-              <h2>My Assigned Tasks</h2>
-              {tasks.length === 0 ? (
+              <div className="tasks-toolbar">
+                <h2>My Assigned Tasks</h2>
+                <div className="tasks-filters">
+                  <button
+                    type="button"
+                    className="action-btn"
+                    onClick={() => setShowCustomTaskModal(true)}
+                  >
+                    + Add Custom Task
+                  </button>
+                  <input
+                    type="text"
+                    placeholder="Search title, project, client..."
+                    value={taskSearch}
+                    onChange={(e) => setTaskSearch(e.target.value)}
+                    className="task-search-input"
+                  />
+                  <select
+                    value={priorityFilter}
+                    onChange={(e) => setPriorityFilter(e.target.value)}
+                    className="task-filter-select"
+                  >
+                    <option value="all">All Priorities</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="status-filter-pills">
+                {[
+                  { key: 'all', label: `All (${tasks.length})` },
+                  { key: 'pending', label: `Pending (${progressData.pendingTasks})` },
+                  { key: 'in_progress', label: `In Progress (${progressData.inProgressTasks})` },
+                  { key: 'completed', label: `Completed (${progressData.completedTasks})` },
+                  { key: 'overdue', label: `Overdue (${progressData.overdueTasks})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    className={`filter-pill ${statusFilter === tab.key ? 'active' : ''}`}
+                    onClick={() => setStatusFilter(tab.key)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {filteredTasks.length === 0 ? (
                 <div className="no-tasks">
-                  <p>No tasks assigned to you yet.</p>
+                  <p>{tasks.length === 0 ? 'No tasks assigned to you yet.' : 'No tasks match your current filters.'}</p>
                 </div>
               ) : (
                 <div className="tasks-grid">
-                  {tasks.map(task => (
-                    <div key={task._id} className="task-card">
-                      <div className="task-header">
-                        <h3>{task.title}</h3>
-                        <div className="task-badges">
-                          <span 
-                            className="status-badge" 
-                            style={{ backgroundColor: getStatusColor(task.status) }}
-                          >
-                            {task.status}
-                          </span>
-                          <span 
-                            className="priority-badge" 
-                            style={{ backgroundColor: getPriorityColor(task.priority) }}
-                          >
-                            {task.priority}
-                          </span>
+                  {filteredTasks.map((task) => {
+                    const isOverdue =
+                      getStatusBucket(task.status) !== 'completed' &&
+                      String(task.status || '').toLowerCase() !== 'cancelled' &&
+                      task.dueDate &&
+                      new Date(task.dueDate) < new Date();
+
+                    return (
+                      <div key={task._id} className="task-card">
+                        <div className="task-header">
+                          <div>
+                            <h3>{task.title}</h3>
+                            {(task.project?.projectName || task.client?.clientName) && (
+                              <div className="task-project-tag">
+                                {[task.project?.projectName, task.client?.clientName].filter(Boolean).join(' • ')}
+                              </div>
+                            )}
+                          </div>
+                          <div className="task-badges">
+                            <span
+                              className="status-badge"
+                              style={{ backgroundColor: getStatusColor(task.status) }}
+                            >
+                              {task.status}
+                            </span>
+                            <span
+                              className="priority-badge"
+                              style={{ backgroundColor: getPriorityColor(task.priority) }}
+                            >
+                              {task.priority || 'medium'}
+                            </span>
+                            {task.isCustomTask && <span className="custom-task-badge">Custom</span>}
+                            {isOverdue && <span className="overdue-badge">Overdue</span>}
+                          </div>
                         </div>
-                        <div className="task-actions">
-                          <select
-                            value={task.status}
-                            onChange={(e) => handleTaskStatusUpdate(task._id, e.target.value)}
-                            className="status-select"
-                            style={{ 
-                              backgroundColor: getStatusColor(task.status),
-                              color: 'white',
-                              border: 'none',
-                              padding: '4px 8px',
-                              borderRadius: '4px',
-                              fontSize: '12px',
-                              cursor: 'pointer'
-                            }}
+
+                        <div className="task-description">
+                          <p>{task.description}</p>
+                        </div>
+
+                        <div className="task-meta">
+                          <p>
+                            <strong>Due Date:</strong>{' '}
+                            {task.dueDate ? new Date(task.dueDate).toLocaleDateString('en-IN') : 'Not set'}
+                          </p>
+                          <p><strong>Effort:</strong> {task.estimated_effort_hours || 0}h</p>
+                          <p><strong>Active Time:</strong> {formatDuration(task.totalActiveSeconds)}</p>
+                          <p><strong>Reward:</strong> ₹{Number(task.reward_amount_in_INR || 0).toLocaleString('en-IN')}</p>
+                        </div>
+
+                        <div className="task-card-footer">
+                          {getStatusBucket(task.status) === 'completed' && userData?.role !== 'admin' ? (
+                            <span className="credits-verified-pill">
+                              {task.creditsAwarded ? 'Verified & Credits Awarded' : 'Completed'}
+                            </span>
+                          ) : (
+                            <select
+                              value={normalizeSelectStatus(
+                                task.status,
+                                userData?.role === 'admin' ? ADMIN_STATUS_OPTIONS : MEMBER_STATUS_OPTIONS
+                              )}
+                              disabled={updatingTaskId === task._id}
+                              onChange={(e) => handleTaskStatusUpdate(task._id, e.target.value)}
+                              className="status-select"
+                            >
+                              {(userData?.role === 'admin' ? ADMIN_STATUS_OPTIONS : MEMBER_STATUS_OPTIONS).map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          <button
+                            type="button"
+                            className="action-btn-outline"
+                            onClick={() => openTaskModal(task)}
                           >
-                            <option value="pending">Pending</option>
-                            <option value="in-progress">In Progress</option>
-                            <option value="review">Under Review</option>
-                            <option value="testing">Testing</option>
-                            <option value="approved">Approved</option>
-                            <option value="completed">Completed</option>
-                            <option value="on-hold">On Hold</option>
-                            <option value="cancelled">Cancelled</option>
-                          </select>
+                            Details &amp; Comments ({task.comments?.length || 0})
+                          </button>
                         </div>
                       </div>
-                      <div className="task-description">
-                        <p>{task.description}</p>
-                      </div>
-                      <div className="task-meta">
-                        <p><strong>Due Date:</strong> {task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'Not set'}</p>
-                        <p><strong>Reward:</strong> {task.reward_amount_in_INR || 0} INR</p>
-                      </div>
-                      {task.comments && task.comments.length > 0 && (
-                        <div className="task-comments">
-                          <p><strong>Comments:</strong> {task.comments.length}</p>
-                        </div>
-                      )}
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeSection === 'progress' && (
+            <div className="progress-section">
+              <h2>My Progress Report</h2>
+              <div className="progress-report">
+                <div className="progress-stats">
+                  <div className="stat-item">
+                    <span className="stat-value">{progressData.completedTasks}</span>
+                    <span className="stat-label">Completed</span>
+                  </div>
+                  <div className="stat-item">
+                    <span className="stat-value">{progressData.inProgressTasks}</span>
+                    <span className="stat-label">In Progress</span>
+                  </div>
+                  <div className="stat-item">
+                    <span className="stat-value">{progressData.pendingTasks}</span>
+                    <span className="stat-label">Pending</span>
+                  </div>
+                  <div className="stat-item">
+                    <span className="stat-value">{formatDuration(progressData.totalTrackedSeconds)}</span>
+                    <span className="stat-label">Time Logged</span>
+                  </div>
+                </div>
+                <div className="progress-summary">
+                  <div className="progress-header">
+                    <span>Task Completion</span>
+                    <span>{progressData.completionRate}%</span>
+                  </div>
+                  <div className="progress-bar-container">
+                    <div className="progress-bar" style={{ width: `${progressData.completionRate}%` }}>
+                      {progressData.completionRate}%
                     </div>
-                  ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="recent-tasks">
+                <h3>Recent Tasks</h3>
+                {tasks.length === 0 ? (
+                  <p className="no-tasks">No recent task activity.</p>
+                ) : (
+                  tasks.slice(0, 5).map((task) => (
+                    <div key={task._id} className="task-item" onClick={() => openTaskModal(task)}>
+                      <div className="task-title">{task.title}</div>
+                      <div className="task-status" style={{ color: getStatusColor(task.status) }}>
+                        {task.status}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeSection === 'credits' && (
+            <div className="progress-section">
+              <div className="tasks-toolbar">
+                <h2>Credits &amp; Rewards Ledger</h2>
+                <span className="credits-policy-note">
+                  Credits convert to ₹ automatically based on your task performance &amp; Admin's payout formula.
+                </span>
+              </div>
+
+              <div className="progress-stats" style={{ marginTop: '16px' }}>
+                <div className="stat-item">
+                  <span className="stat-value">
+                    ₹{Number(userData?.performanceMetrics?.unpaidPayableAmountInINR ?? 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="stat-label">Estimated Payable Amount</span>
+                </div>
+                <div className="stat-item">
+                  <span className="stat-value">{Number(userData?.credits || 0).toLocaleString('en-IN')} cr</span>
+                  <span className="stat-label">Unpaid Credits</span>
+                </div>
+                <div className="stat-item">
+                  <span className="stat-value">₹{Number(userData?.paidAmountInINR || 0).toLocaleString('en-IN')}</span>
+                  <span className="stat-label">
+                    Paid ({Number(userData?.paidCredits || 0).toLocaleString('en-IN')} cr)
+                  </span>
+                </div>
+                <div className="stat-item">
+                  <span className="stat-value">
+                    {Number(userData?.performanceMetrics?.performanceScore ?? 0)}%
+                  </span>
+                  <span className="stat-label">
+                    Performance ({Number(userData?.performanceMetrics?.multiplierPercent ?? 0)}% payout)
+                  </span>
+                </div>
+              </div>
+
+              <div className="recent-tasks">
+                <h3>Transaction History</h3>
+                {(!Array.isArray(userData?.creditHistory) || userData.creditHistory.length === 0) ? (
+                  <p className="no-tasks">
+                    No credit transactions recorded yet. Submit completed work for admin review to earn credits.
+                  </p>
+                ) : (
+                  <div className="credit-history-list">
+                    {[...userData.creditHistory].reverse().map((entry, idx) => {
+                      const amt = Number(entry.amount || 0);
+                      const isPositive = amt >= 0;
+                      return (
+                        <div key={entry._id || idx} className="credit-history-row">
+                          <div>
+                            <div className="credit-reason">{entry.reason || 'Credit update'}</div>
+                            <div className="credit-meta">
+                              <span className={`credit-type-pill ${entry.type || 'earned'}`}>{entry.type || 'earned'}</span>
+                              <span>{entry.date ? new Date(entry.date).toLocaleString('en-IN') : ''}</span>
+                              {entry.payoutAmountInINR != null && (
+                                <span>
+                                  Settled: ₹{Number(entry.payoutAmountInINR).toLocaleString('en-IN')} ({entry.performanceScore ?? 0}% perf)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className={`credit-amount ${isPositive ? 'positive' : 'negative'}`}>
+                            {isPositive ? '+' : '-'}{Math.abs(amt).toLocaleString('en-IN')} cr
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeSection === 'resources' && (
+            <div className="tasks-section">
+              <div className="tasks-toolbar">
+                <h2>Team Resources &amp; Guides</h2>
+                <input
+                  type="text"
+                  placeholder="Search resources..."
+                  value={resourceSearch}
+                  onChange={(e) => setResourceSearch(e.target.value)}
+                  className="task-search-input"
+                />
+              </div>
+
+              {filteredResources.length === 0 ? (
+                <div className="no-tasks">
+                  <p>No resources available right now.</p>
+                </div>
+              ) : (
+                <div className="tasks-grid">
+                  {filteredResources.map((resItem) => {
+                    const href = resItem.url || resItem.document;
+                    return (
+                      <div key={resItem._id} className="task-card">
+                        <div className="task-header">
+                          <h3>{resItem.title}</h3>
+                          <span className="resource-type-pill">{resItem.category || resItem.type || 'Guide'}</span>
+                        </div>
+                        <div className="task-description">
+                          <p>{resItem.description}</p>
+                        </div>
+                        {Array.isArray(resItem.tags) && resItem.tags.length > 0 && (
+                          <div className="resource-tags">
+                            {resItem.tags.map((tag, idx) => (
+                              <span key={idx}>{tag}</span>
+                            ))}
+                          </div>
+                        )}
+                        {href && (
+                          <div className="task-card-footer">
+                            <a href={href} target="_blank" rel="noreferrer" className="action-btn">
+                              Open Resource
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -492,37 +1080,351 @@ const Member = () => {
               <div className="profile-card">
                 <h3>Personal Information</h3>
                 <div className="profile-details">
+                  <p><strong>Full Name:</strong> {displayName}</p>
                   <p><strong>Email:</strong> {userData?.email}</p>
+                  <p><strong>Phone:</strong> {userData?.phone || 'Not added'}</p>
                   <p><strong>Role:</strong> {userData?.role}</p>
-                  <p><strong>Member Since:</strong> {userData?.createdAt ? new Date(userData.createdAt).toLocaleDateString() : 'N/A'}</p>
+                  <p><strong>Credits:</strong> {userData?.credits || 0}</p>
+                  <p><strong>Bio:</strong> {userData?.bio || 'No bio added yet.'}</p>
+                  <p>
+                    <strong>Skills:</strong>{' '}
+                    {Array.isArray(userData?.skills) && userData.skills.length > 0
+                      ? userData.skills.join(', ')
+                      : 'No skills listed'}
+                  </p>
+                  <p>
+                    <strong>Member Since:</strong>{' '}
+                    {userData?.createdAt ? new Date(userData.createdAt).toLocaleDateString('en-IN') : 'N/A'}
+                  </p>
                 </div>
-                <div className="action-buttons">
-                  <button className="action-btn">Edit Profile</button>
-                  <button className="action-btn">Change Password</button>
+                <div className="action-buttons-row">
+                  <button
+                    type="button"
+                    className="action-btn"
+                    onClick={() => setShowEditProfile(true)}
+                  >
+                    Edit Profile
+                  </button>
+                  <button
+                    type="button"
+                    className="action-btn-outline"
+                    onClick={() => setShowPasswordModal(true)}
+                  >
+                    Change Password
+                  </button>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {activeSection === 'progress' && (
-            <div className="progress-section">
-              <h2>My Progress Report</h2>
-              {renderProgressReport()}
-              <div className="recent-tasks">
-                <h3>Recent Tasks</h3>
-                {tasks.slice(0, 3).map(task => (
-                  <div key={task._id} className="task-item">
-                    <div className="task-title">{task.title}</div>
-                    <div className="task-status" style={{ color: getStatusColor(task.status) }}>
-                      {task.status}
-                    </div>
-                  </div>
-                ))}
               </div>
             </div>
           )}
         </div>
-      </div>
+      </main>
+
+      {/* Task Detail, PR/Demo Links & Comments Modal */}
+      {selectedTask && (
+        <div className="member-modal-overlay" onClick={() => setSelectedTask(null)}>
+          <div className="member-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="member-modal-header">
+              <div>
+                <h3>{selectedTask.title}</h3>
+                <span className="modal-sub">
+                  Status: <strong>{selectedTask.status}</strong> &bull; Priority:{' '}
+                  <strong>{selectedTask.priority || 'medium'}</strong>
+                </span>
+              </div>
+              <button type="button" className="modal-close-btn" onClick={() => setSelectedTask(null)}>
+                &times;
+              </button>
+            </div>
+
+            <div className="member-modal-body">
+              <p className="modal-desc">{selectedTask.description}</p>
+
+              <form onSubmit={handleSaveDeliverables} className="deliverables-form">
+                <h4>Deliverable Links</h4>
+                <div className="modal-form-grid">
+                  <div>
+                    <label>Pull Request / Repo URL</label>
+                    <input
+                      type="url"
+                      placeholder="https://github.com/..."
+                      value={deliverablesForm.prUrl}
+                      onChange={(e) => setDeliverablesForm({ ...deliverablesForm, prUrl: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label>Live Demo / Preview URL</label>
+                    <input
+                      type="url"
+                      placeholder="https://..."
+                      value={deliverablesForm.demoUrl}
+                      onChange={(e) => setDeliverablesForm({ ...deliverablesForm, demoUrl: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="modal-form-actions">
+                  <button type="submit" className="action-btn" disabled={savingDeliverables}>
+                    {savingDeliverables ? 'Saving...' : 'Save Deliverables'}
+                  </button>
+                  <button
+                    type="button"
+                    className="action-btn-outline"
+                    onClick={() => navigate(`/admin/task/${selectedTask._id}`)}
+                  >
+                    Open Full Page
+                  </button>
+                </div>
+              </form>
+
+              <div className="modal-comments-section">
+                <h4>Comments ({selectedTask.comments?.length || 0})</h4>
+                <form onSubmit={handleAddComment} className="comment-input-row">
+                  <input
+                    type="text"
+                    placeholder="Write a progress note or question..."
+                    value={newComment}
+                    onChange={(e) => setNewComment(e.target.value)}
+                    required
+                  />
+                  <button type="submit" className="action-btn" disabled={postingComment}>
+                    {postingComment ? 'Posting...' : 'Post'}
+                  </button>
+                </form>
+
+                <div className="modal-comments-list">
+                  {(!selectedTask.comments || selectedTask.comments.length === 0) ? (
+                    <p className="empty-comments">No comments yet.</p>
+                  ) : (
+                    selectedTask.comments.map((c, idx) => (
+                      <div key={c._id || idx} className="modal-comment-item">
+                        <div className="comment-meta">
+                          <strong>
+                            {[c.user?.firstName, c.user?.lastName].filter(Boolean).join(' ') ||
+                              c.user?.email ||
+                              'Team Member'}
+                          </strong>
+                          <span>{c.date ? new Date(c.date).toLocaleString('en-IN') : ''}</span>
+                        </div>
+                        <p>{c.body}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Profile Modal */}
+      {showEditProfile && (
+        <div className="member-modal-overlay" onClick={() => setShowEditProfile(false)}>
+          <div className="member-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="member-modal-header">
+              <h3>Edit Profile</h3>
+              <button type="button" className="modal-close-btn" onClick={() => setShowEditProfile(false)}>
+                &times;
+              </button>
+            </div>
+            <form onSubmit={handleSaveProfile} className="member-modal-body modal-stack-form">
+              <div className="modal-form-grid">
+                <div>
+                  <label>First Name</label>
+                  <input
+                    type="text"
+                    value={profileForm.firstName}
+                    onChange={(e) => setProfileForm({ ...profileForm, firstName: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label>Last Name</label>
+                  <input
+                    type="text"
+                    value={profileForm.lastName}
+                    onChange={(e) => setProfileForm({ ...profileForm, lastName: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div>
+                <label>Phone</label>
+                <input
+                  type="text"
+                  value={profileForm.phone}
+                  onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                />
+              </div>
+              <div>
+                <label>Skills (comma-separated)</label>
+                <input
+                  type="text"
+                  placeholder="React, Node.js, MongoDB"
+                  value={profileForm.skills}
+                  onChange={(e) => setProfileForm({ ...profileForm, skills: e.target.value })}
+                />
+              </div>
+              <div>
+                <label>Bio</label>
+                <textarea
+                  rows="3"
+                  value={profileForm.bio}
+                  onChange={(e) => setProfileForm({ ...profileForm, bio: e.target.value })}
+                />
+              </div>
+              <div className="modal-form-actions">
+                <button type="submit" className="action-btn" disabled={savingProfile}>
+                  {savingProfile ? 'Saving...' : 'Save Changes'}
+                </button>
+                <button type="button" className="action-btn-outline" onClick={() => setShowEditProfile(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Change Password Modal */}
+      {showPasswordModal && (
+        <div className="member-modal-overlay" onClick={() => setShowPasswordModal(false)}>
+          <div className="member-modal modal-sm" onClick={(e) => e.stopPropagation()}>
+            <div className="member-modal-header">
+              <h3>Change Password</h3>
+              <button type="button" className="modal-close-btn" onClick={() => setShowPasswordModal(false)}>
+                &times;
+              </button>
+            </div>
+            <div style={{ padding: '0 24px 24px' }}>
+              <form onSubmit={handleChangePassword} className="modal-stack-form">
+                <div>
+                  <label>Current Password</label>
+                  <input
+                    type="password"
+                    required
+                    value={passwordForm.currentPassword}
+                    onChange={(e) => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label>New Password (min 6 chars)</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={passwordForm.newPassword}
+                    onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label>Confirm New Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={passwordForm.confirmPassword}
+                    onChange={(e) => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })}
+                  />
+                </div>
+                <div className="modal-form-actions">
+                  <button type="submit" className="action-btn" disabled={savingPassword}>
+                    {savingPassword ? 'Updating...' : 'Update Password'}
+                  </button>
+                  <button type="button" className="action-btn-outline" onClick={() => setShowPasswordModal(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Custom Task Modal */}
+      {showCustomTaskModal && (
+        <div className="member-modal-overlay" onClick={() => setShowCustomTaskModal(false)}>
+          <div className="member-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="member-modal-header">
+              <div>
+                <h3>Add Custom Task</h3>
+                <span className="modal-sub">Credits will be awarded once admin verifies &amp; approves completion.</span>
+              </div>
+              <button type="button" className="modal-close-btn" onClick={() => setShowCustomTaskModal(false)}>
+                &times;
+              </button>
+            </div>
+            <form onSubmit={handleCreateCustomTask} className="member-modal-body modal-stack-form">
+              <div>
+                <label>Task Title *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Build Client Invoice Email Template"
+                  value={customTaskForm.title}
+                  onChange={(e) => setCustomTaskForm({ ...customTaskForm, title: e.target.value })}
+                />
+              </div>
+              <div>
+                <label>Description *</label>
+                <textarea
+                  rows="3"
+                  required
+                  placeholder="Describe what you are building or fixing..."
+                  value={customTaskForm.description}
+                  onChange={(e) => setCustomTaskForm({ ...customTaskForm, description: e.target.value })}
+                />
+              </div>
+              <div className="modal-form-grid">
+                <div>
+                  <label>Task Credits / Reward (₹) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    placeholder="e.g. 500"
+                    value={customTaskForm.credits}
+                    onChange={(e) => setCustomTaskForm({ ...customTaskForm, credits: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label>Estimated Effort (Hours)</label>
+                  <input
+                    type="number"
+                    min="0.5"
+                    step="0.5"
+                    value={customTaskForm.estimated_effort_hours}
+                    onChange={(e) => setCustomTaskForm({ ...customTaskForm, estimated_effort_hours: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label>Priority</label>
+                  <select
+                    value={customTaskForm.priority}
+                    onChange={(e) => setCustomTaskForm({ ...customTaskForm, priority: e.target.value })}
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Due Date (Optional)</label>
+                  <input
+                    type="date"
+                    value={customTaskForm.dueDate}
+                    onChange={(e) => setCustomTaskForm({ ...customTaskForm, dueDate: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="modal-form-actions">
+                <button type="submit" className="action-btn" disabled={creatingTask}>
+                  {creatingTask ? 'Creating...' : 'Create Task'}
+                </button>
+                <button type="button" className="action-btn-outline" onClick={() => setShowCustomTaskModal(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

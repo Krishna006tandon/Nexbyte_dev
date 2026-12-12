@@ -39,10 +39,12 @@ const InternOfWeek = require('./models/InternOfWeek');
 const MicroProject = require('./models/MicroProject');
 const SupportTicket = require('./models/SupportTicket');
 const BlogPost = require('./models/BlogPost');
+const CreditPayoutConfig = require('./models/CreditPayoutConfig');
 const { encryptCertificateData, decryptCertificateData } = require('./utils/certificateCrypto');
 const { isInternOnboardingApproved, isInternPanelUnlocked, getInternLockMessage } = require('./utils/internAccess');
 const { generateInvoicePdfBuffer } = require('./utils/invoicePdf');
 const { formatINR } = require('./utils/invoiceTemplate');
+const { getOrCreatePayoutConfig, calculateMemberPerformance } = require('./utils/creditPerformance');
 const internshipRoutes = require('./internship');
 const mailSender = require('./mailSender');
 const nexbyteCertificateRoutes = require('./routes/nexbyteCertificateRoutes');
@@ -2178,8 +2180,31 @@ app.post('/api/users', auth, admin, async (req, res) => {
 // @access  Private (admin)
 app.get('/api/users', auth, admin, async (req, res) => {
   try {
-    const users = await User.find().select('-password');
-    res.json(users);
+    const [users, allTasks, payoutConfig] = await Promise.all([
+      User.find().select('-password').lean(),
+      Task.find()
+        .select('assignedTo status estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
+        .lean(),
+      getOrCreatePayoutConfig(),
+    ]);
+
+    const tasksByUserId = new Map();
+    for (const task of allTasks) {
+      const uid = task.assignedTo ? String(task.assignedTo) : '';
+      if (!uid) continue;
+      if (!tasksByUserId.has(uid)) tasksByUserId.set(uid, []);
+      tasksByUserId.get(uid).push(task);
+    }
+
+    const enrichedUsers = users.map((u) => {
+      const userTasks = tasksByUserId.get(String(u._id)) || [];
+      return {
+        ...u,
+        performanceMetrics: calculateMemberPerformance(u, userTasks, payoutConfig),
+      };
+    });
+
+    res.json(enrichedUsers);
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ message: 'Server error' });
@@ -2362,7 +2387,16 @@ app.get('/api/profile', auth, async (req, res) => {
       await User.findByIdAndUpdate(user._id, { role: 'member' });
     }
 
-    res.json(user);
+    const [userTasks, payoutConfig] = await Promise.all([
+      Task.find({ assignedTo: user._id })
+        .select('assignedTo status estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
+        .lean(),
+      getOrCreatePayoutConfig(),
+    ]);
+
+    const userObj = user.toObject();
+    userObj.performanceMetrics = calculateMemberPerformance(userObj, userTasks, payoutConfig);
+    res.json(userObj);
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ message: 'Server error' });
@@ -2476,6 +2510,33 @@ app.get('/api/user/notifications', auth, async (req, res) => {
           }
         }
       }
+    } else if (role === 'member') {
+      const memberTasks = await Task.find({ assignedTo: req.user.id })
+        .select('status dueDate title')
+        .lean();
+      const closedStatuses = new Set(['completed', 'Done', 'approved', 'cancelled']);
+      const activeTasks = memberTasks.filter((t) => !closedStatuses.has(t.status));
+      const now = new Date();
+      const overdueTasks = activeTasks.filter((t) => t.dueDate && new Date(t.dueDate) < now);
+
+      if (overdueTasks.length > 0) {
+        items.push({
+          id: 'member-overdue',
+          title: 'Overdue Task(s)',
+          message: `${overdueTasks.length} assigned task(s) are past their due date.`,
+          link: '/member',
+          type: 'warning',
+        });
+      }
+      if (activeTasks.length > 0) {
+        items.push({
+          id: 'member-tasks',
+          title: 'Active Member Tasks',
+          message: `You have ${activeTasks.length} active task(s) in your workspace.`,
+          link: '/member',
+          type: 'info',
+        });
+      }
     }
 
     return res.json({ items, unreadCount: items.length });
@@ -2514,6 +2575,54 @@ app.put('/api/profile', auth, async (req, res) => {
     res.json(updatedUser);
   } catch (err) {
     console.error(err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   PUT api/profile/change-password
+// @desc    Change password for authenticated user (member / intern / admin)
+// @access  Private
+app.put('/api/profile/change-password', auth, async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({ message: 'Current password and new password are required' });
+  }
+  if (String(newPassword).length < 6) {
+    return res.status(400).json({ message: 'New password must be at least 6 characters' });
+  }
+
+  try {
+    if (req.user.role === 'client') {
+      return res.status(400).json({ message: 'Please use the client password update endpoint' });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const isMatch = await bcrypt.compare(currentPassword, user.password);
+    if (!isMatch) {
+      return res.status(400).json({ message: 'Current password is incorrect' });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    user.password = await bcrypt.hash(newPassword, salt);
+    await user.save();
+
+    try {
+      await mailSender.sendPasswordChangeNotification(
+        user.email,
+        user.firstName || user.name || user.email
+      );
+    } catch (emailErr) {
+      console.error('Password change notification email failed:', emailErr);
+    }
+
+    res.json({ message: 'Password updated successfully' });
+  } catch (err) {
+    console.error('Error changing user password:', err.message);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -4340,7 +4449,7 @@ const isCompletedTaskStatus = (s) => {
     return st === 'completed' || st === 'done' || st === 'approved';
 };
 
-async function applyTaskStatusTransition(task, nextStatus, now = new Date()) {
+async function applyTaskStatusTransition(task, nextStatus, now = new Date(), actorId = null) {
     const prevStatus = task.status;
 
     if (isInProgressTaskStatus(prevStatus) && !isInProgressTaskStatus(nextStatus)) {
@@ -4357,12 +4466,54 @@ async function applyTaskStatusTransition(task, nextStatus, now = new Date()) {
         task.lastStatusChangedAt = now;
     }
 
-    if (isCompletedTaskStatus(nextStatus) && !isCompletedTaskStatus(prevStatus)) {
-        if (task.assignedTo && task.reward_amount_in_INR > 0) {
+    const movingToCompleted = isCompletedTaskStatus(nextStatus);
+    const wasCompleted = isCompletedTaskStatus(prevStatus);
+
+    if (movingToCompleted && !task.creditsAwarded) {
+        const reward = Math.max(0, Number(task.reward_amount_in_INR || 0));
+        if (task.assignedTo && reward > 0) {
             await User.findByIdAndUpdate(task.assignedTo, {
-                $inc: { credits: task.reward_amount_in_INR }
+                $inc: { credits: reward },
+                $push: {
+                    creditHistory: {
+                        amount: reward,
+                        type: 'earned',
+                        reason: `Completed task: ${task.title}`,
+                        taskId: task._id,
+                        ...(actorId ? { createdBy: actorId } : {}),
+                        date: now,
+                    },
+                },
             });
+            task.creditsAwarded = true;
+            task.creditsAwardedAmount = reward;
         }
+        task.completedAt = now;
+    } else if (!movingToCompleted && wasCompleted && task.creditsAwarded) {
+        const reverseAmount = Math.max(0, Number(task.creditsAwardedAmount || task.reward_amount_in_INR || 0));
+        if (task.assignedTo && reverseAmount > 0) {
+            const assignee = await User.findById(task.assignedTo).select('credits');
+            if (assignee) {
+                const currentCredits = Number(assignee.credits || 0);
+                const nextCredits = Math.max(0, currentCredits - reverseAmount);
+                const actualDeducted = currentCredits - nextCredits;
+                assignee.credits = nextCredits;
+                assignee.creditHistory = assignee.creditHistory || [];
+                assignee.creditHistory.push({
+                    amount: -actualDeducted,
+                    type: 'reversed',
+                    reason: `Task moved from ${prevStatus} to ${nextStatus}: ${task.title}`,
+                    taskId: task._id,
+                    ...(actorId ? { createdBy: actorId } : {}),
+                    date: now,
+                });
+                await assignee.save();
+            }
+        }
+        task.creditsAwarded = false;
+        task.creditsAwardedAmount = 0;
+        task.completedAt = null;
+    } else if (movingToCompleted && !wasCompleted) {
         task.completedAt = now;
     }
 
@@ -4459,7 +4610,7 @@ app.put('/api/tasks/bulk-status', auth, admin, async (req, res) => {
 
         const tasks = await Task.find({ _id: { $in: taskIds } });
         for (const task of tasks) {
-            await applyTaskStatusTransition(task, status);
+            await applyTaskStatusTransition(task, status, new Date(), req.user.id);
             await task.save();
         }
 
@@ -4526,7 +4677,7 @@ app.put('/api/tasks/:id', auth, admin, async (req, res) => {
         if (dueDate !== undefined) task.dueDate = dueDate || null;
 
         if (status) {
-            await applyTaskStatusTransition(task, status);
+            await applyTaskStatusTransition(task, status, new Date(), req.user.id);
         }
 
         await task.save();
@@ -4836,8 +4987,10 @@ app.get('/api/intern/my-report', verifyIntern, async (req, res) => {
 app.get('/api/tasks/my-tasks', auth, async (req, res) => {
     try {
         const tasks = await Task.find({ assignedTo: req.user.id })
-            .populate('assignedTo', 'email')
-            .populate('comments.user', 'email')
+            .populate('assignedTo', 'firstName lastName email')
+            .populate('client', 'clientName email')
+            .populate('project', 'projectName')
+            .populate('comments.user', 'firstName lastName email')
             .sort({ createdAt: -1 });
 
         res.json(tasks);
@@ -5956,8 +6109,14 @@ app.put('/api/intern/tasks/:id', verifyIntern, async (req, res) => {
       return res.status(403).json({ message: 'Access denied. Task not assigned to you.' });
     }
 
+    if (req.user.role !== 'admin' && isCompletedTaskStatus(status)) {
+      return res.status(403).json({
+        message: 'Only an admin can mark a task as completed or approved to award credits. Please submit it for review instead.',
+      });
+    }
+
     // Update the task status with timing/credit tracking
-    await applyTaskStatusTransition(task, status);
+    await applyTaskStatusTransition(task, status, new Date(), req.user.id);
     if (typeof prUrl === 'string') {
       task.prUrl = prUrl.trim();
     }
@@ -6298,46 +6457,99 @@ app.delete('/api/admin/blogs/:id', auth, admin, async (req, res) => {
   }
 });
 
+// @route   POST api/member/tasks
+// @desc    Allow a member/intern/admin to create a custom task with requested credits
+// @access  Private
+app.post('/api/member/tasks', auth, async (req, res) => {
+  try {
+    const {
+      title,
+      description,
+      credits,
+      reward_amount_in_INR,
+      estimated_effort_hours,
+      priority,
+      dueDate,
+      project,
+    } = req.body || {};
+
+    if (!title || !String(title).trim() || !description || !String(description).trim()) {
+      return res.status(400).json({ message: 'Task title and description are required' });
+    }
+
+    const rawReward = reward_amount_in_INR !== undefined ? reward_amount_in_INR : credits;
+    const rewardAmount = Number(rawReward || 0);
+    if (!Number.isFinite(rewardAmount) || rewardAmount < 0) {
+      return res.status(400).json({ message: 'Credits / reward must be a valid non-negative number' });
+    }
+
+    const effortHours = Number(estimated_effort_hours || 1);
+    if (!Number.isFinite(effortHours) || effortHours <= 0) {
+      return res.status(400).json({ message: 'Estimated effort hours must be greater than 0' });
+    }
+
+    const allowedPriorities = ['low', 'medium', 'high', 'Low', 'Medium', 'High'];
+    const resolvedPriority = allowedPriorities.includes(priority) ? priority : 'medium';
+
+    const newTask = new Task({
+      title: String(title).trim(),
+      description: String(description).trim(),
+      estimated_effort_hours: effortHours,
+      reward_amount_in_INR: rewardAmount,
+      priority: resolvedPriority,
+      status: 'pending',
+      dueDate: dueDate || undefined,
+      ...(project ? { project } : {}),
+      assignedTo: req.user.id,
+      createdBy: req.user.id,
+      isCustomTask: true,
+      creditsAwarded: false,
+      creditsAwardedAmount: 0,
+    });
+
+    const saved = await newTask.save();
+    await saved.populate('assignedTo', 'firstName lastName email');
+    await saved.populate('client', 'clientName email');
+    await saved.populate('project', 'projectName');
+    await saved.populate('comments.user', 'firstName lastName email');
+
+    res.status(201).json(saved);
+  } catch (err) {
+    console.error('Error creating custom member task:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 // @route   PUT api/member/tasks/:id
 // @desc    Update task status (member only)
 // @access  Private (member)
 app.put('/api/member/tasks/:id', auth, async (req, res) => {
   try {
-    const { status } = req.body;
-    
-    console.log('DEBUG: Member task update request:', {
-      taskId: req.params.id,
-      userId: req.user.id,
-      status: status
-    });
-    
-    if (!status) {
-      return res.status(400).json({ message: 'Status is required' });
+    const { status, prUrl, demoUrl } = req.body || {};
+
+    if (!status && typeof prUrl !== 'string' && typeof demoUrl !== 'string') {
+      return res.status(400).json({ message: 'Status or deliverable link is required' });
     }
 
-    // Find the task and ensure it's assigned to this member
     const task = await Task.findById(req.params.id);
-    
     if (!task) {
-      console.log('DEBUG: Task not found:', req.params.id);
       return res.status(404).json({ message: 'Task not found' });
     }
 
-    console.log('DEBUG: Found task:', {
-      taskId: task._id,
-      assignedTo: task.assignedTo,
-      userId: req.user.id,
-      currentStatus: task.status
-    });
-
-    // Check if task is assigned to this member
-    if (!task.assignedTo || task.assignedTo.toString() !== req.user.id) {
-      console.log('DEBUG: Access denied - task not assigned to user');
+    const isAssignedUser = task.assignedTo && task.assignedTo.toString() === req.user.id;
+    if (req.user.role !== 'admin' && !isAssignedUser) {
       return res.status(403).json({ message: 'Access denied. Task not assigned to you.' });
     }
 
-    // Update the task status with timing/credit tracking
-    await applyTaskStatusTransition(task, status);
+    if (status && req.user.role !== 'admin' && isCompletedTaskStatus(status)) {
+      return res.status(403).json({
+        message: 'Only an admin can mark a task as completed or approved to award credits. Please submit it for review instead.',
+      });
+    }
+
+    if (status) {
+      await applyTaskStatusTransition(task, status, new Date(), req.user.id);
+    }
     if (typeof prUrl === 'string') {
       task.prUrl = prUrl.trim();
     }
@@ -6345,17 +6557,15 @@ app.put('/api/member/tasks/:id', auth, async (req, res) => {
       task.demoUrl = demoUrl.trim();
     }
     const updatedTask = await task.save();
-    
-    console.log('DEBUG: Task updated successfully:', updatedTask.status);
 
-    // Populate user info for response
     await updatedTask.populate('assignedTo', 'firstName lastName email');
-    await updatedTask.populate('client', 'companyName email');
+    await updatedTask.populate('client', 'clientName email');
+    await updatedTask.populate('project', 'projectName');
+    await updatedTask.populate('comments.user', 'firstName lastName email');
 
     res.json(updatedTask);
   } catch (err) {
     console.error('ERROR in member task update:', err);
-    console.error('Stack trace:', err.stack);
     res.status(500).json({ message: 'Server Error', error: err.message });
   }
 });
@@ -6747,7 +6957,7 @@ app.put('/api/tasks/:id/status', auth, admin, async (req, res) => {
       return res.status(404).json({ message: 'Task not found' });
     }
 
-    await applyTaskStatusTransition(task, status);
+    await applyTaskStatusTransition(task, status, new Date(), req.user.id);
     const updatedTask = await task.save();
     await updatedTask.populate('assignedTo', 'email');
     
@@ -6763,6 +6973,173 @@ app.put('/api/tasks/:id/status', auth, admin, async (req, res) => {
     res.json(updatedTask);
   } catch (err) {
     console.error(err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   GET api/credit-payout-config
+// @desc    Get active performance-based credit payout formula configuration
+// @access  Private (authenticated users)
+app.get('/api/credit-payout-config', auth, async (req, res) => {
+  try {
+    const config = await getOrCreatePayoutConfig();
+    res.json(config);
+  } catch (err) {
+    console.error('Error loading credit payout config:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   PUT api/admin/credit-payout-config
+// @desc    Update performance-based credit payout calculation formula (admin only)
+// @access  Private (admin)
+app.put('/api/admin/credit-payout-config', auth, admin, async (req, res) => {
+  try {
+    const {
+      mode = 'percentage',
+      creditRateInINR = 1,
+      minMultiplierPercent = 0,
+      maxMultiplierPercent = 100,
+      tiers,
+    } = req.body || {};
+
+    if (!['percentage', 'tiers'].includes(mode)) {
+      return res.status(400).json({ message: 'Invalid calculation mode. Use percentage or tiers.' });
+    }
+
+    const parsedRate = Number(creditRateInINR);
+    const parsedMin = Number(minMultiplierPercent);
+    const parsedMax = Number(maxMultiplierPercent);
+
+    if (!Number.isFinite(parsedRate) || parsedRate < 0) {
+      return res.status(400).json({ message: 'Credit rate in INR must be a non-negative number' });
+    }
+    if (!Number.isFinite(parsedMin) || parsedMin < 0 || parsedMin > 300) {
+      return res.status(400).json({ message: 'Minimum payout multiplier % must be between 0 and 300' });
+    }
+    if (!Number.isFinite(parsedMax) || parsedMax < parsedMin || parsedMax > 300) {
+      return res.status(400).json({ message: 'Maximum payout multiplier % must be >= minimum and <= 300' });
+    }
+
+    const currentConfig = await getOrCreatePayoutConfig();
+    let sanitizedTiers = currentConfig.tiers;
+    if (Array.isArray(tiers)) {
+      if (tiers.length === 0) {
+        return res.status(400).json({ message: 'At least one performance tier is required' });
+      }
+      sanitizedTiers = tiers
+        .map((t) => ({
+          minScore: Math.max(0, Math.min(150, Number(t?.minScore) || 0)),
+          multiplierPercent: Math.max(0, Math.min(300, Number(t?.multiplierPercent) || 0)),
+          label: String(t?.label || '').trim() || 'Tier',
+        }))
+        .sort((a, b) => b.minScore - a.minScore);
+    }
+
+    const updated = await CreditPayoutConfig.findOneAndUpdate(
+      { key: 'default' },
+      {
+        $set: {
+          mode,
+          creditRateInINR: parsedRate,
+          minMultiplierPercent: parsedMin,
+          maxMultiplierPercent: parsedMax,
+          tiers: sanitizedTiers,
+          updatedBy: req.user.id,
+        },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+
+    res.json({
+      mode: updated.mode,
+      creditRateInINR: updated.creditRateInINR,
+      minMultiplierPercent: updated.minMultiplierPercent,
+      maxMultiplierPercent: updated.maxMultiplierPercent,
+      tiers: updated.tiers,
+      updatedAt: updated.updatedAt,
+    });
+  } catch (err) {
+    console.error('Error saving credit payout config:', err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   POST api/admin/users/:userId/credits
+// @desc    Adjust or redeem credits for a member/intern (admin only)
+// @access  Private (admin)
+app.post('/api/admin/users/:userId/credits', auth, admin, async (req, res) => {
+  try {
+    const { amount, type = 'adjustment', reason } = req.body || {};
+    const numericAmount = Number(amount);
+
+    if (!Number.isFinite(numericAmount) || numericAmount === 0) {
+      return res.status(400).json({ message: 'A non-zero credit amount is required' });
+    }
+    if (!['adjustment', 'redeemed'].includes(type)) {
+      return res.status(400).json({ message: 'Invalid credit type. Use adjustment or redeemed.' });
+    }
+
+    const user = await User.findById(req.params.userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const [userTasks, payoutConfig] = await Promise.all([
+      Task.find({ assignedTo: user._id })
+        .select('assignedTo status estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
+        .lean(),
+      getOrCreatePayoutConfig(),
+    ]);
+
+    const perfMetricsBefore = calculateMemberPerformance(user, userTasks, payoutConfig);
+
+    const delta = type === 'redeemed' ? -Math.abs(numericAmount) : numericAmount;
+    const currentCredits = Number(user.credits || 0);
+    const nextCredits = Math.max(0, currentCredits + delta);
+    const appliedDelta = nextCredits - currentCredits;
+
+    if (appliedDelta === 0 && type === 'redeemed') {
+      return res.status(400).json({ message: 'User has no unpaid credits to mark as paid' });
+    }
+
+    user.credits = nextCredits;
+    let payoutAmountInINR;
+    let performanceScoreAtPayout;
+
+    if (type === 'redeemed') {
+      const settledCredits = Math.abs(appliedDelta);
+      const rate = Math.max(0, Number(payoutConfig.creditRateInINR ?? 1));
+      const multiplier = Math.max(0, Number(perfMetricsBefore.multiplierPercent || 0));
+      payoutAmountInINR = Math.round(settledCredits * rate * (multiplier / 100));
+      performanceScoreAtPayout = perfMetricsBefore.performanceScore;
+
+      user.paidCredits = Number(user.paidCredits || 0) + settledCredits;
+      user.paidAmountInINR = Number(user.paidAmountInINR || 0) + payoutAmountInINR;
+    }
+
+    const defaultReason =
+      type === 'redeemed'
+        ? `Credits marked as Paid (${perfMetricsBefore.performanceScore}% perf -> ${perfMetricsBefore.multiplierPercent}% payout = ₹${payoutAmountInINR})`
+        : 'Manual adjustment by admin';
+
+    user.creditHistory = user.creditHistory || [];
+    user.creditHistory.push({
+      amount: appliedDelta,
+      type,
+      reason: String(reason || defaultReason).trim(),
+      payoutAmountInINR,
+      performanceScore: performanceScoreAtPayout,
+      createdBy: req.user.id,
+      date: new Date(),
+    });
+
+    await user.save();
+    const savedUser = await User.findById(user._id).select('-password').lean();
+    savedUser.performanceMetrics = calculateMemberPerformance(savedUser, userTasks, payoutConfig);
+    res.json(savedUser);
+  } catch (err) {
+    console.error('Error adjusting user credits:', err.message);
     res.status(500).json({ message: 'Server error' });
   }
 });
