@@ -13,7 +13,8 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background-color: rgba(5, 10, 20, 0.75);
+  background-color: rgba(31, 32, 35, 0.45);
+  backdrop-filter: blur(4px);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -23,10 +24,10 @@
 
 
 .modal-content {
-  background: linear-gradient(160deg, rgba(22, 27, 34, 0.98), rgba(13, 17, 23, 0.95));
+  background: #ffffff;
   padding: 2rem;
   border-radius: 18px;
-  border: 1px solid rgba(48, 54, 61, 0.8);
+  border: 1px solid var(--border);
   box-shadow: var(--shadow);
   width: 90%;
   max-width: 600px;
@@ -42,7 +43,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid rgba(48, 54, 61, 0.7);
+  border-bottom: 1px solid var(--border);
   padding-bottom: 1rem;
   margin-bottom: 1.5rem;
 }

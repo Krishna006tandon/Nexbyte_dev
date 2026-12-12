@@ -58,6 +58,10 @@ const BillSchema = new mongoose.Schema({
     type: Number,
     default: 0,
   },
+  currentPaid: {
+    type: Number,
+    default: 0,
+  },
   dueDate: {
     type: Date,
     required: true,
@@ -70,6 +74,12 @@ const BillSchema = new mongoose.Schema({
   description: {
     type: String,
   },
+  items: [
+    {
+      description: { type: String },
+      amount: { type: Number },
+    },
+  ],
   otherDetails: {
     type: String,
   },

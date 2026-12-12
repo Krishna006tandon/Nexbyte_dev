@@ -88,7 +88,7 @@
   background-color: var(--background-dark);
   color: var(--accent);
   transform: scale(1.1);
-  box-shadow: 0 0 0 6px rgba(88, 166, 255, 0.1);
+  box-shadow: 0 0 0 6px rgba(31, 32, 35, 0.10);
 }
 
 .milestone.current .milestone-name {
@@ -105,8 +105,7 @@
   border-radius: 50%;
   background-color: var(--accent);
   animation: pulse 1.5s infinite;
-  z-index: -1;
-}
+  z-index: -1; color: #ffffff; }
 
 /* Pending Status */
 .milestone.pending .milestone-icon {

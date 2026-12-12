@@ -22,7 +22,7 @@
 
 .test-btn {
   background: var(--accent);
-  color: #0d1117;
+  color: var(--surface);
   border: none;
   padding: 12px 24px;
   border-radius: 8px;
@@ -119,8 +119,7 @@
 }
 
 input:checked + .slider {
-  background-color: var(--accent);
-}
+  background-color: var(--accent); color: #ffffff; }
 
 input:focus + .slider {
   box-shadow: 0 0 1px var(--accent);
@@ -168,7 +167,7 @@ input:disabled + .slider {
   justify-content: space-between;
   align-items: center;
   padding: 1rem 1.5rem;
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   border-bottom: 1px solid var(--border);
 }
 
@@ -180,7 +179,7 @@ input:disabled + .slider {
 
 .edit-template-btn {
   background: var(--warning-color);
-  color: #0d1117;
+  color: var(--surface);
   border: none;
   padding: 6px 12px;
   border-radius: 6px;
@@ -218,7 +217,7 @@ input:disabled + .slider {
 .template-textarea {
   width: 100%;
   padding: 10px;
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 6px;
   color: white;
@@ -230,7 +229,7 @@ input:disabled + .slider {
 .template-textarea:focus {
   outline: none;
   border-color: var(--accent);
-  background: rgba(22, 27, 34, 0.9);
+  background: #ffffff;
 }
 
 .template-textarea {
@@ -242,7 +241,7 @@ input:disabled + .slider {
 .template-variables {
   margin-top: 1rem;
   padding: 1rem;
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   border-radius: 6px;
   border: 1px solid var(--border);
 }
@@ -266,7 +265,7 @@ input:disabled + .slider {
 }
 
 .preview-body pre {
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   padding: 1rem;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -320,11 +319,11 @@ input:disabled + .slider {
 }
 
 .logs-table tr:hover {
-  background: rgba(88, 166, 255, 0.08);
+  background: rgba(31, 32, 35, 0.08);
 }
 
 .email-type-badge {
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
   padding: 4px 8px;
   border-radius: 6px;
@@ -348,7 +347,7 @@ input:disabled + .slider {
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(13, 17, 23, 0.78);
+  background: rgba(31, 32, 35, 0.45);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -373,7 +372,7 @@ input:disabled + .slider {
 .modal-input {
   width: 100%;
   padding: 12px;
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 8px;
   color: white;
@@ -388,7 +387,7 @@ input:disabled + .slider {
 .modal-input:focus {
   outline: none;
   border-color: var(--accent);
-  background: rgba(22, 27, 34, 0.9);
+  background: #ffffff;
 }
 
 .modal-actions {
@@ -399,7 +398,7 @@ input:disabled + .slider {
 
 .send-btn {
   background: var(--success-color);
-  color: #0d1117;
+  color: var(--surface);
   border: none;
   padding: 10px 20px;
   border-radius: 8px;

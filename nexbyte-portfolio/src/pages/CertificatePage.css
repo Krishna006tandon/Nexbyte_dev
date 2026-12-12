@@ -1,6 +1,6 @@
 .nb-cert-page {
   padding: 40px 16px 60px;
-  background: linear-gradient(135deg, #0f172a, #111827);
+  background: linear-gradient(160deg, #ffffff 0%, #f4f5f8 100%);
   min-height: calc(100vh - 120px);
   display: flex;
   flex-direction: column;
@@ -36,14 +36,14 @@
 
 .nb-cert-download-btn {
   background: linear-gradient(135deg, #06b6d4, #4f46e5);
-  color: #ffffff;
-  box-shadow: 0 10px 25px rgba(59, 130, 246, 0.35);
+  color: var(--primary-text);
+  box-shadow: 0 10px 25px rgba(31, 32, 35, 0.25);
 }
 
 .nb-cert-back-btn {
-  background: rgba(15, 23, 42, 0.85);
+  background: #ffffff;
   color: #e5e7eb;
-  border: 1px solid rgba(148, 163, 184, 0.4);
+  border: 1px solid var(--border);
 }
 
 .nb-cert-back-btn:hover {

@@ -11,11 +11,47 @@ import {
   FaServer,
   FaDesktop,
   FaDatabase,
-  FaFilter
+  FaFilter,
+  FaBuilding
 } from 'react-icons/fa';
 import './Projects.css';
 
 const projects = [
+  {
+    id: 'ps-magnashield',
+    category: 'saas',
+    categoryLabel: 'Enterprise SaaS & Safety',
+    client: 'Perpetual Solutions',
+    clientUrl: 'https://perpetualsolutions.co.in/',
+    title: 'PS-MagnaShield – Enterprise Process Safety Management (PSM)',
+    shortDesc: 'Cloud-based Process Safety Management platform engineered for HAZOP, LOPA, BowTie risk assessments, and Incident Investigation with OSHA 1910.119 compliance.',
+    description: 'An enterprise Process Safety Management (PSM) web platform developed for Perpetual Solutions to unify HAZOP studies, LOPA worksheets, BowTie risk analysis, and Incident Investigation workflows in one collaborative cloud system.',
+    problem: 'Safety engineering teams often relied on fragmented spreadsheets and static files for HAZOP, LOPA, BowTie diagrams, and incident investigations, slowing down OSHA compliance tracking and cross-team action closure.',
+    solution: 'Engineered a full-stack cloud PSM platform with structured HAZOP and LOPA worksheets, interactive BowTie risk visualizations, and an end-to-end Incident Investigation module backed by scalable MongoDB Atlas data models.',
+    architecture: {
+      frontend: 'React.js, Interactive Risk Worksheets & Responsive UI',
+      backend: 'Node.js REST API, Role-Based Workflows & Validation',
+      database: 'MongoDB Atlas (PHA studies, risk matrices, incident records)',
+      integrations: 'OSHA 1910.119 Compliance Workflows, Action Tracking & Cloud Deployment'
+    },
+    metrics: [
+      { label: 'Compliance Standard', val: 'OSHA 1910.119' },
+      { label: 'Core Modules Built', val: '4 Modules' },
+      { label: 'Hazard & Layering', val: 'HAZOP & LOPA' },
+      { label: 'Risk & RCA', val: 'BowTie & Incident' }
+    ],
+    modules: ['HAZOP', 'LOPA', 'BowTie', 'Incident Investigation'],
+    features: [
+      'HAZOP (Hazard & Operability) study worksheets with structured node, deviation, and safeguard tracking',
+      'LOPA (Layers of Protection Analysis) worksheets for risk tolerance and IPL evaluation',
+      'Interactive BowTie risk diagrams mapping hazards, preventive/mitigative barriers, and consequences',
+      'Incident Investigation module with root cause analysis (RCA) and corrective action tracking',
+      'Real-time engineering collaboration aligned with OSHA 1910.119 process safety standards'
+    ],
+    techStack: ['React.js', 'Node.js', 'MongoDB Atlas', 'PSM / PHA'],
+    testimonial: null,
+    liveLink: 'https://psm.perpetualsolutions.co.in/'
+  },
   {
     id: 'poonam-cooking',
     category: 'web',
@@ -305,6 +341,25 @@ const Projects = () => {
                 </div>
 
                 <h3 className="project-heading">{project.title}</h3>
+                {project.client && (
+                  <div className="project-owner-badge">
+                    <FaBuilding className="owner-icon" />
+                    <span>
+                      Project Owner:{' '}
+                      {project.clientUrl ? (
+                        <a
+                          href={project.clientUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {project.client}
+                        </a>
+                      ) : (
+                        <strong>{project.client}</strong>
+                      )}
+                    </span>
+                  </div>
+                )}
                 <p className="project-short-text">{project.shortDesc}</p>
 
                 {/* Key Metrics Preview */}
@@ -316,6 +371,18 @@ const Projects = () => {
                     </div>
                   ))}
                 </div>
+
+                {/* Core Modules Engineered (when defined) */}
+                {project.modules && project.modules.length > 0 && (
+                  <div className="card-modules-section">
+                    <span className="modules-label">Modules Engineered</span>
+                    <div className="card-modules-list">
+                      {project.modules.map((mod, i) => (
+                        <span key={i} className="module-pill">{mod}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Tech Stack Chips */}
                 <div className="card-tech-stack">
@@ -369,6 +436,11 @@ const Projects = () => {
               <div className="modal-header-section">
                 <div className="modal-tags">
                   <span className="tag-pill">{selectedCaseStudy.categoryLabel}</span>
+                  {selectedCaseStudy.client && (
+                    <span className="owner-pill">
+                      <FaBuilding /> Project Owner: {selectedCaseStudy.client}
+                    </span>
+                  )}
                   {selectedCaseStudy.liveLink && (
                     <a
                       href={selectedCaseStudy.liveLink}
@@ -382,6 +454,13 @@ const Projects = () => {
                 </div>
                 <h2>{selectedCaseStudy.title}</h2>
                 <p className="modal-tagline">{selectedCaseStudy.description}</p>
+                {selectedCaseStudy.modules && selectedCaseStudy.modules.length > 0 && (
+                  <div className="modal-modules-row">
+                    {selectedCaseStudy.modules.map((mod, i) => (
+                      <span key={i} className="module-pill">{mod}</span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Metrics Ribbon */}

@@ -41,6 +41,8 @@ const SupportTicket = require('./models/SupportTicket');
 const BlogPost = require('./models/BlogPost');
 const { encryptCertificateData, decryptCertificateData } = require('./utils/certificateCrypto');
 const { isInternOnboardingApproved, isInternPanelUnlocked, getInternLockMessage } = require('./utils/internAccess');
+const { generateInvoicePdfBuffer } = require('./utils/invoicePdf');
+const { formatINR } = require('./utils/invoiceTemplate');
 const internshipRoutes = require('./internship');
 const mailSender = require('./mailSender');
 const nexbyteCertificateRoutes = require('./routes/nexbyteCertificateRoutes');
@@ -1017,6 +1019,79 @@ const getRazorpayConfig = () => {
 };
 
 const getBillRemainingAmount = (bill) => Math.max(0, Number(bill.amount || 0) - Number(bill.paidAmount || 0));
+
+const resolveBillProjectName = async (bill, clientData) => {
+  if (bill?.project?.projectName) return bill.project.projectName;
+  if (bill?.project) {
+    try {
+      const proj = await Project.findById(bill.project).select('projectName').lean();
+      if (proj?.projectName) return proj.projectName;
+    } catch {
+      // Fallback to client projectName
+    }
+  }
+  return clientData?.projectName || 'Nexbyte Core Project';
+};
+
+const buildBillEmailHtml = ({ greetingName, introText, bill, projectName, extraHtml = '' }) => {
+  const totalBill = Number(bill.amount || 0);
+  const totalPaid = Number(bill.paidAmount || 0);
+  const currentPaid =
+    bill.currentPaid !== undefined && bill.currentPaid !== null
+      ? Number(bill.currentPaid || 0)
+      : totalPaid;
+  const remainingAmount = Math.max(totalBill - totalPaid, 0);
+  const billLinkBase = process.env.PUBLIC_APP_URL || process.env.CLIENT_URL || '';
+  const billLink = billLinkBase ? `${billLinkBase.replace(/\/$/, '')}/client-panel` : '';
+
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; line-height: 1.6; color: #334155; max-width: 620px;">
+      <p>Dear ${greetingName || 'Client'},</p>
+      <p>${introText}</p>
+      <ul style="padding-left: 18px;">
+        <li><strong>Invoice No:</strong> ${bill._id}</li>
+        <li><strong>Project:</strong> ${projectName}</li>
+        <li><strong>Total Bill:</strong> ${formatINR(totalBill)}</li>
+        <li><strong>Current Paid:</strong> ${formatINR(currentPaid)}</li>
+        <li><strong>Total Paid:</strong> ${formatINR(totalPaid)}</li>
+        <li><strong>Remaining Amount:</strong> ${formatINR(remainingAmount)}</li>
+        <li><strong>Due Date:</strong> ${bill.dueDate ? new Date(bill.dueDate).toLocaleDateString('en-IN') : 'N/A'}</li>
+        <li><strong>Status:</strong> ${bill.status || 'Unpaid'}</li>
+        ${bill.description ? `<li><strong>Description:</strong> ${bill.description}</li>` : ''}
+      </ul>
+      ${extraHtml}
+      <p style="color: #475569; font-size: 13px;">Your official invoice PDF is attached with this email.</p>
+      ${billLink ? `<p>You can also review and pay from your client dashboard: <a href="${billLink}">${billLink}</a></p>` : ''}
+      <p>Regards,<br/>Nexbyte Core Team</p>
+    </div>
+  `;
+};
+
+const buildInvoiceEmailAttachments = async ({ bill, clientData, projectName, uploadedFile }) => {
+  if (uploadedFile && uploadedFile.buffer) {
+    return [
+      {
+        filename: uploadedFile.originalname || `invoice_${bill._id}.pdf`,
+        content: uploadedFile.buffer,
+        contentType: uploadedFile.mimetype || 'application/pdf',
+      },
+    ];
+  }
+  const pdfBuffer = await generateInvoicePdfBuffer({
+    bill,
+    client: clientData,
+    projectName,
+    items: bill.items,
+  });
+  if (!pdfBuffer) return [];
+  return [
+    {
+      filename: `invoice_${bill._id}.pdf`,
+      content: pdfBuffer,
+      contentType: 'application/pdf',
+    },
+  ];
+};
 
 const callRazorpayApi = async (endpoint, payload) => {
   const config = getRazorpayConfig();
@@ -3197,69 +3272,93 @@ app.post('/api/bills', auth, admin, uploadDocument.single('invoiceFile'), async 
   const { client, amount, dueDate, status, description, project, otherDetails } = req.body;
 
   try {
-    const clientData = await Client.findById(client).select('clientName email projectName');
+    const clientData = await Client.findById(client).select('clientName contactPerson email projectName billingAddress');
     if (!clientData) {
       return res.status(404).json({ message: 'Client not found' });
     }
 
     let invoiceFileUrl = '';
     if (req.file) {
-      const { put } = require('@vercel/blob');
       const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
-      if (!blobToken) {
-        return res.status(500).json({ message: 'BLOB_READ_WRITE_TOKEN is not configured' });
+      if (blobToken) {
+        const { put } = require('@vercel/blob');
+        const filename = `bill_invoice_${crypto.randomUUID()}_${req.file.originalname}`;
+        const blob = await put(filename, req.file.buffer, {
+          access: 'public',
+          token: blobToken,
+        });
+        invoiceFileUrl = blob.url;
+      } else {
+        console.warn('BLOB_READ_WRITE_TOKEN is not configured; skipping blob upload and attaching file to email only.');
       }
-      const filename = `bill_invoice_${crypto.randomUUID()}_${req.file.originalname}`;
-      const blob = await put(filename, req.file.buffer, {
-        access: 'public',
-        token: blobToken,
-      });
-      invoiceFileUrl = blob.url;
+    }
+
+    let parsedItems = [];
+    if (Array.isArray(req.body.items)) {
+      parsedItems = req.body.items;
+    } else if (typeof req.body.items === 'string' && req.body.items.trim()) {
+      try {
+        const decoded = JSON.parse(req.body.items);
+        if (Array.isArray(decoded)) parsedItems = decoded;
+      } catch {
+        parsedItems = [];
+      }
     }
 
     const parsedPaidAmount = req.body.paidAmount !== undefined && req.body.paidAmount !== '' ? Number(req.body.paidAmount) : undefined;
+    const resolvedPaidAmount =
+      status === 'Paid'
+        ? Number(amount || 0)
+        : Number.isFinite(parsedPaidAmount) && parsedPaidAmount >= 0
+          ? parsedPaidAmount
+          : 0;
+    const parsedCurrentPaid = req.body.currentPaid !== undefined && req.body.currentPaid !== '' ? Number(req.body.currentPaid) : undefined;
+    const resolvedCurrentPaid =
+      Number.isFinite(parsedCurrentPaid) && parsedCurrentPaid >= 0
+        ? parsedCurrentPaid
+        : resolvedPaidAmount;
+
     const newBill = new Bill({
       client,
       project: project || undefined,
       amount,
+      paidAmount: resolvedPaidAmount,
+      currentPaid: resolvedCurrentPaid,
       dueDate,
       status,
       description,
+      ...(parsedItems.length > 0 && {
+        items: parsedItems.map((it) => ({
+          description: String(it.description || ''),
+          amount: Number(it.amount || 0),
+        })),
+      }),
       otherDetails,
       ...(invoiceFileUrl && { invoiceFile: invoiceFileUrl }),
-      ...(status === 'Paid'
-        ? { paidAmount: amount }
-        : Number.isFinite(parsedPaidAmount) && parsedPaidAmount >= 0
-          ? { paidAmount: parsedPaidAmount }
-          : {}),
     });
 
     await newBill.save();
 
-    const billLinkBase = process.env.PUBLIC_APP_URL || process.env.CLIENT_URL || '';
-    const billLink = billLinkBase ? `${billLinkBase.replace(/\/$/, '')}/client-panel` : '';
+    const projectName = await resolveBillProjectName(newBill, clientData);
+    const attachments = await buildInvoiceEmailAttachments({
+      bill: newBill,
+      clientData,
+      projectName,
+      uploadedFile: req.file,
+    });
 
     await sendMailSafe(
       {
         from: getFromAddress('NexByte'),
         to: clientData.email,
-        subject: `New Bill Generated - ${clientData.projectName || 'NexByte Project'}`,
-        html: `
-          <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-            <p>Dear ${clientData.clientName},</p>
-            <p>A new bill has been generated for your project.</p>
-            <ul>
-              <li><strong>Bill ID:</strong> ${newBill._id}</li>
-              <li><strong>Project:</strong> ${clientData.projectName || 'N/A'}</li>
-              <li><strong>Amount:</strong> INR ${Number(amount || 0).toFixed(2)}</li>
-              <li><strong>Due Date:</strong> ${new Date(dueDate).toLocaleDateString('en-IN')}</li>
-              <li><strong>Status:</strong> ${status || 'Unpaid'}</li>
-              <li><strong>Description:</strong> ${description || 'N/A'}</li>
-            </ul>
-            ${billLink ? `<p>You can review and pay the bill from your client dashboard: <a href="${billLink}">${billLink}</a></p>` : ''}
-            <p>Regards,<br/>NexByte Team</p>
-          </div>
-        `,
+        subject: `Invoice Generated - ${projectName}`,
+        html: buildBillEmailHtml({
+          greetingName: clientData.contactPerson || clientData.clientName,
+          introText: 'A new invoice has been generated for your project.',
+          bill: newBill,
+          projectName,
+        }),
+        attachments,
       },
       'bill-created-client'
     );
@@ -3322,7 +3421,9 @@ app.get('/api/bills/client/:clientId', auth, client, async (req, res) => {
     if (req.params.clientId !== req.user.id) {
       return res.status(403).json({ message: 'Access denied' });
     }
-    const bills = await Bill.find({ client: req.params.clientId }).sort({ billDate: -1 });
+    const bills = await Bill.find({ client: req.params.clientId })
+      .populate('project', 'projectName')
+      .sort({ billDate: -1 });
     res.json(bills);
   } catch (err) {
     console.error(err.message);
@@ -3335,7 +3436,10 @@ app.get('/api/bills/client/:clientId', auth, client, async (req, res) => {
 // @access  Private (admin)
 app.get('/api/bills', auth, admin, async (req, res) => {
   try {
-    const bills = await Bill.find().populate('client', 'clientName projectName totalBudget').sort({ billDate: -1 });
+    const bills = await Bill.find()
+      .populate('client', 'clientName projectName totalBudget')
+      .populate('project', 'projectName')
+      .sort({ billDate: -1 });
     res.json(bills);
   } catch (err) {
     console.error(err.message);
@@ -3347,7 +3451,7 @@ app.get('/api/bills', auth, admin, async (req, res) => {
 // @desc    Update a bill
 // @access  Private (admin)
 app.put('/api/bills/:billId', auth, admin, async (req, res) => {
-  const { status, paidAmount } = req.body;
+  const { status, paidAmount, currentPaid } = req.body;
 
   try {
     const bill = await Bill.findById(req.params.billId);
@@ -3355,17 +3459,52 @@ app.put('/api/bills/:billId', auth, admin, async (req, res) => {
       return res.status(404).json({ message: 'Bill not found' });
     }
 
+    const previousPaid = Number(bill.paidAmount || 0);
+
     if (status) {
-        bill.status = status;
-        if (status === 'Paid' && paidAmount === undefined) {
-            bill.paidAmount = bill.amount;
-        }
+      bill.status = status;
+      if (status === 'Paid' && paidAmount === undefined) {
+        bill.paidAmount = bill.amount;
+        bill.currentPaid = Math.max(0, Number(bill.amount || 0) - previousPaid);
+      } else if (status === 'Unpaid' && paidAmount === undefined) {
+        bill.currentPaid = 0;
+      }
     }
     if (paidAmount !== undefined) {
-        bill.paidAmount = paidAmount;
+      const nextPaid = Number(paidAmount || 0);
+      bill.paidAmount = nextPaid;
+      bill.currentPaid =
+        currentPaid !== undefined
+          ? Number(currentPaid || 0)
+          : nextPaid > previousPaid
+            ? nextPaid - previousPaid
+            : 0;
     }
-    
+
     await bill.save();
+
+    if (bill.status === 'Paid' || Number(bill.currentPaid || 0) > 0) {
+      const clientData = await Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress');
+      if (clientData?.email) {
+        const projectName = await resolveBillProjectName(bill, clientData);
+        const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
+        await sendMailSafe(
+          {
+            from: getFromAddress('NexByte'),
+            to: clientData.email,
+            subject: `Updated Invoice (${bill.status}) - ${projectName}`,
+            html: buildBillEmailHtml({
+              greetingName: clientData.contactPerson || clientData.clientName,
+              introText: `Your invoice status has been updated to <strong>${bill.status}</strong>.`,
+              bill,
+              projectName,
+            }),
+            attachments,
+          },
+          'bill-updated-client'
+        );
+      }
+    }
 
     const populatedBill = await bill.populate('client', 'clientName projectName totalBudget');
     res.json(populatedBill);
@@ -3481,29 +3620,33 @@ app.post('/api/bills/:billId/verify-razorpay-payment', auth, client, async (req,
     orderEntry.status = 'paid';
     orderEntry.verifiedAt = new Date();
 
-    bill.paidAmount = Number(bill.paidAmount || 0) + Number(orderEntry.amount || 0);
+    const paidNow = Number(orderEntry.amount || 0);
+    bill.currentPaid = paidNow;
+    bill.paidAmount = Number(bill.paidAmount || 0) + paidNow;
     bill.status = bill.paidAmount >= bill.amount ? 'Paid' : 'Partially Paid';
     await bill.save();
 
     const [populatedBill, clientData] = await Promise.all([
       Bill.findById(bill._id).populate('client', 'clientName projectName totalBudget'),
-      Client.findById(bill.client),
+      Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress'),
     ]);
 
     if (clientData?.email) {
+      const projectName = await resolveBillProjectName(bill, clientData);
+      const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
       await sendMailSafe(
         {
           from: getFromAddress('NexByte'),
           to: clientData.email,
-          subject: 'Payment Successful',
-          html: `
-            <p>Dear ${clientData.clientName},</p>
-            <p>Your payment for bill ID ${bill._id} has been received successfully.</p>
-            <p><strong>Amount:</strong> INR ${Number(orderEntry.amount || 0).toFixed(2)}</p>
-            <p><strong>Payment ID:</strong> ${razorpay_payment_id}</p>
-            <p>Thank you,</p>
-            <p>The NexByte Team</p>
-          `,
+          subject: `Payment Successful - ${projectName}`,
+          html: buildBillEmailHtml({
+            greetingName: clientData.contactPerson || clientData.clientName,
+            introText: 'Your Razorpay payment has been received successfully.',
+            bill,
+            projectName,
+            extraHtml: `<p><strong>Payment ID:</strong> ${razorpay_payment_id}</p>`,
+          }),
+          attachments,
         },
         'razorpay-payment-success'
       );
@@ -3540,20 +3683,21 @@ app.put('/api/bills/:billId/confirm', auth, client, async (req, res) => {
     await bill.save();
 
     // Find client to get email
-    const clientData = await Client.findById(bill.client);
+    const clientData = await Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress');
     if (clientData && clientData.email) {
-      // Send confirmation email
+      const projectName = await resolveBillProjectName(bill, clientData);
+      const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
       const mailOptions = {
         from: getFromAddress('NexByte'),
         to: clientData.email,
-        subject: 'Payment Confirmation Received',
-        html: `
-          <p>Dear ${clientData.clientName},</p>
-          <p>We have received your payment confirmation for bill ID ${bill._id} of amount ${amount}.</p>
-          <p>We will update your payment status shortly after verification.</p>
-          <p>Thank you,</p>
-          <p>The NexByte Team</p>
-        `,
+        subject: `Payment Confirmation Received - ${projectName}`,
+        html: buildBillEmailHtml({
+          greetingName: clientData.contactPerson || clientData.clientName,
+          introText: `We have received your payment confirmation of <strong>${formatINR(amount)}</strong> (Transaction ID: ${transactionId}). We will update your payment status shortly after verification.`,
+          bill,
+          projectName,
+        }),
+        attachments,
       };
 
       try {
@@ -3594,7 +3738,9 @@ app.put('/api/bills/:billId/approve-payment', auth, admin, async (req, res) => {
       return res.status(404).json({ message: 'Pending payment not found' });
     }
 
-    bill.paidAmount += payment.amount;
+    const paidNow = Number(payment.amount || 0);
+    bill.currentPaid = paidNow;
+    bill.paidAmount = Number(bill.paidAmount || 0) + paidNow;
     bill.pendingPayments.pull(paymentId);
 
     if (bill.paidAmount >= bill.amount) {
@@ -3602,8 +3748,29 @@ app.put('/api/bills/:billId/approve-payment', auth, admin, async (req, res) => {
     } else {
       bill.status = 'Partially Paid';
     }
-    
+
     await bill.save();
+
+    const clientData = await Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress');
+    if (clientData?.email) {
+      const projectName = await resolveBillProjectName(bill, clientData);
+      const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
+      await sendMailSafe(
+        {
+          from: getFromAddress('NexByte'),
+          to: clientData.email,
+          subject: `Payment Approved & Updated Invoice - ${projectName}`,
+          html: buildBillEmailHtml({
+            greetingName: clientData.contactPerson || clientData.clientName,
+            introText: 'Your payment has been verified and approved.',
+            bill,
+            projectName,
+          }),
+          attachments,
+        },
+        'bill-payment-approved'
+      );
+    }
 
     const foundBill = await Bill.findById(bill._id).populate('client', 'clientName projectName totalBudget');
     res.json(foundBill);

@@ -8,7 +8,9 @@ const Footer = () => {
     <footer className="footer">
       <div className="footer-container">
         <div className="footer-section about">
-          <h2 className="footer-logo">Nexbyte</h2>
+          <Link to="/" className="footer-logo-link" aria-label="Nexbyte Core Home">
+            <img src="/nexbyte-logo.png" alt="Nexbyte Core" className="footer-logo-img" />
+          </Link>
           <p>A modern tech solution provider. We build the future, one line of code at a time.</p>
         </div>
 

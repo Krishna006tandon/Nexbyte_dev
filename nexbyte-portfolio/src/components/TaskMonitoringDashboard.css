@@ -2,8 +2,8 @@
   padding: 28px 32px;
   max-width: 100%;
   margin: 0;
-  background: rgba(22, 27, 34, 0.7);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  background: #ffffff;
+  border: 1px solid var(--border);
   border-radius: 20px;
   color: var(--primary-text);
 }
@@ -19,7 +19,7 @@
 .spinner {
   width: 40px;
   height: 40px;
-  border: 4px solid rgba(48, 54, 61, 0.6);
+  border: 4px solid var(--border);
   border-top: 4px solid var(--accent);
   border-radius: 50%;
   animation: spin 1s linear infinite;
@@ -50,11 +50,11 @@
 }
 
 .stat-card {
-  background: rgba(13, 17, 23, 0.6);
+  background: #ffffff;
   padding: 20px;
   border-radius: 16px;
   box-shadow: var(--shadow-light);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   text-align: center;
   transition: transform 0.2s ease;
 }
@@ -119,11 +119,11 @@
 }
 
 .user-stat-card {
-  background: rgba(13, 17, 23, 0.6);
+  background: #ffffff;
   padding: 20px;
   border-radius: 16px;
   box-shadow: var(--shadow-light);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
 }
 
 .user-header {
@@ -153,7 +153,7 @@
 }
 
 .role-badge.intern {
-  background: rgba(88, 166, 255, 0.9);
+  background: rgba(31, 32, 35, 0.25);
   color: white;
 }
 
@@ -188,24 +188,24 @@
 .progress-bar {
   width: 100%;
   height: 8px;
-  background: rgba(48, 54, 61, 0.7);
+  background: var(--border);
   border-radius: 4px;
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, rgba(40, 167, 69, 0.9), rgba(88, 166, 255, 0.9));
+  background: linear-gradient(90deg, rgba(40, 167, 69, 0.9), rgba(31, 32, 35, 0.25));
   transition: width 0.3s ease;
 }
 
 /* Filters */
 .filters-section {
-  background: rgba(13, 17, 23, 0.6);
+  background: #ffffff;
   padding: 20px;
   border-radius: 16px;
   box-shadow: var(--shadow-light);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   margin-bottom: 30px;
 }
 
@@ -236,10 +236,10 @@
 .filter-group select,
 .filter-group input {
   padding: 10px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 14px;
-  background: rgba(13, 17, 23, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
 }
 
@@ -247,16 +247,16 @@
 .filter-group input:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.18);
+  box-shadow: 0 0 0 2px rgba(31, 32, 35, 0.18);
 }
 
 /* Task List */
 .task-list-section {
-  background: rgba(13, 17, 23, 0.6);
+  background: #ffffff;
   padding: 20px;
   border-radius: 16px;
   box-shadow: var(--shadow-light);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
 }
 
 .task-list-section h3 {
@@ -279,11 +279,11 @@
 .task-table td {
   padding: 12px;
   text-align: left;
-  border-bottom: 1px solid rgba(48, 54, 61, 0.6);
+  border-bottom: 1px solid var(--border);
 }
 
 .task-table th {
-  background: rgba(13, 17, 23, 0.7);
+  background: #ffffff;
   font-weight: 600;
   color: var(--primary-text);
   position: sticky;
@@ -291,7 +291,7 @@
 }
 
 .task-table tr:hover {
-  background: rgba(88, 166, 255, 0.08);
+  background: rgba(31, 32, 35, 0.08);
 }
 
 .task-info strong {
@@ -326,7 +326,7 @@
 }
 
 .action-btn {
-  background: rgba(88, 166, 255, 0.9);
+  background: rgba(31, 32, 35, 0.25);
   color: #081018;
   border: none;
   padding: 6px 12px;

@@ -107,8 +107,8 @@
 
 .status-select {
   padding: 8px 12px;
-  background: rgba(13, 17, 23, 0.7);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  background: #ffffff;
+  border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--primary-text);
   font-size: 0.9rem;
@@ -122,7 +122,7 @@
 }
 
 .status-select option {
-  background: rgba(13, 17, 23, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
 }
 
@@ -133,7 +133,7 @@
 
 .action-btn {
   background: var(--accent);
-  color: #0d1117;
+  color: var(--surface);
   border: none;
   padding: 10px 20px;
   border-radius: 8px;
@@ -166,8 +166,8 @@
 
 .tabs {
   display: flex;
-  background: rgba(13, 17, 23, 0.8);
-  border-bottom: 1px solid rgba(48, 54, 61, 0.7);
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
 }
 
 .tab {
@@ -184,13 +184,13 @@
 }
 
 .tab:hover {
-  background: rgba(88, 166, 255, 0.12);
+  background: rgba(31, 32, 35, 0.12);
   color: var(--primary-text);
 }
 
 .tab.active {
   color: var(--primary-text);
-  background: rgba(88, 166, 255, 0.12);
+  background: rgba(31, 32, 35, 0.12);
   border-bottom-color: var(--accent);
 }
 
@@ -326,7 +326,7 @@
 
 .download-resume-btn {
   background: var(--accent-hover);
-  color: #0d1117;
+  color: var(--surface);
   border: none;
   padding: 8px 16px;
   border-radius: 8px;
@@ -338,7 +338,7 @@
 
 .download-resume-btn:hover {
   transform: translateY(-2px);
-  box-shadow: 0 5px 15px rgba(88, 166, 255, 0.3);
+  box-shadow: 0 5px 15px rgba(31, 32, 35, 0.25);
 }
 
 .links-grid {
@@ -384,8 +384,8 @@
   width: 100%;
   min-height: 200px;
   padding: 1rem;
-  background: rgba(13, 17, 23, 0.7);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  background: #ffffff;
+  border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--primary-text);
   font-size: 1rem;
@@ -396,7 +396,7 @@
 .notes-textarea:focus {
   outline: none;
   border-color: var(--accent);
-  background: rgba(13, 17, 23, 0.7);
+  background: #ffffff;
 }
 
 .notes-textarea::placeholder {
@@ -459,7 +459,7 @@
 
 .edit-notes-btn {
   background: var(--warning-color);
-  color: #ffffff;
+  color: var(--primary-text);
   border: none;
   padding: 8px 16px;
   border-radius: 8px;
@@ -572,21 +572,21 @@
 }
 
 .application-detail .detail-header {
-  border-bottom: 1px solid rgba(48, 54, 61, 0.7);
+  border-bottom: 1px solid var(--border);
 }
 
 .application-detail .quick-actions,
 .application-detail .tabs-container,
 .application-detail .detail-group {
-  background: rgba(22, 27, 34, 0.8);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  background: #ffffff;
+  border: 1px solid var(--border);
   border-radius: 18px;
   color: var(--primary-text);
 }
 
 .application-detail .tabs {
-  background: rgba(13, 17, 23, 0.8);
-  border-bottom: 1px solid rgba(48, 54, 61, 0.7);
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
 }
 
 .application-detail .tab {
@@ -596,23 +596,23 @@
 .application-detail .tab:hover,
 .application-detail .tab.active {
   color: var(--primary-text);
-  background: rgba(88, 166, 255, 0.12);
+  background: rgba(31, 32, 35, 0.12);
   border-bottom-color: var(--accent);
 }
 
 .application-detail .status-select,
 .application-detail .status-select option {
-  background: rgba(13, 17, 23, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
 }
 
 .application-detail .action-btn {
-  background: rgba(88, 166, 255, 0.9);
+  background: rgba(31, 32, 35, 0.25);
   color: #081018;
   border-radius: 999px;
 }
 
 .application-detail .action-btn:hover {
-  box-shadow: 0 10px 24px rgba(88, 166, 255, 0.3);
+  box-shadow: 0 10px 24px rgba(31, 32, 35, 0.25);
 }

@@ -2,8 +2,8 @@
   padding: 28px 32px;
   max-width: 100%;
   margin: 0;
-  background: rgba(22, 27, 34, 0.65);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  background: #ffffff;
+  border: 1px solid var(--border);
   border-radius: 20px;
   color: var(--primary-text);
 }
@@ -14,7 +14,7 @@
   align-items: center;
   margin-bottom: 30px;
   padding-bottom: 15px;
-  border-bottom: 1px solid rgba(48, 54, 61, 0.8);
+  border-bottom: 1px solid var(--border);
 }
 
 .header-left {
@@ -24,18 +24,18 @@
 }
 
 .back-btn {
-  background: rgba(22, 27, 34, 0.8);
+  background: #ffffff;
   color: var(--primary-text);
   border: none;
   padding: 8px 16px;
   border-radius: 999px;
   cursor: pointer;
   font-size: 14px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
 }
 
 .back-btn:hover {
-  background: rgba(88, 166, 255, 0.2);
+  background: rgba(31, 32, 35, 0.20);
 }
 
 .header-left h2 {
@@ -45,7 +45,7 @@
 }
 
 .export-btn {
-  background: rgba(88, 166, 255, 0.9);
+  background: rgba(31, 32, 35, 0.25);
   color: #081018;
   border: none;
   padding: 10px 20px;
@@ -60,11 +60,11 @@
 
 /* Task Creation Form */
 .task-creation {
-  background: rgba(13, 17, 23, 0.6);
+  background: #ffffff;
   padding: 20px;
   border-radius: 16px;
   margin-bottom: 30px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
 }
 
 .task-creation h3 {
@@ -84,10 +84,10 @@
 .task-form textarea,
 .task-form select {
   padding: 10px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 14px;
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
 }
 
@@ -97,7 +97,7 @@
 }
 
 .task-form button {
-  background: linear-gradient(135deg, rgba(88, 166, 255, 0.9), rgba(121, 192, 255, 0.9));
+  background: linear-gradient(135deg, rgba(31, 32, 35, 0.25), rgba(121, 192, 255, 0.9));
   color: #081018;
   border: none;
   padding: 10px 20px;
@@ -118,9 +118,9 @@
   align-items: center;
   margin-bottom: 20px;
   padding: 15px;
-  background: rgba(13, 17, 23, 0.6);
+  background: #ffffff;
   border-radius: 16px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
 }
 
 .filter-left {
@@ -131,20 +131,20 @@
 
 .filter-left input {
   padding: 8px 12px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 14px;
   min-width: 250px;
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
 }
 
 .filter-left select {
   padding: 8px 12px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 14px;
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
 }
 
@@ -157,16 +157,16 @@
 .filter-right button,
 .filter-right select {
   padding: 8px 12px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 14px;
   cursor: pointer;
-  background: rgba(22, 27, 34, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
 }
 
 .filter-right button {
-  background: rgba(88, 166, 255, 0.9);
+  background: rgba(31, 32, 35, 0.25);
   color: #081018;
   border: none;
 }
@@ -186,11 +186,11 @@
 
 /* Task List */
 .task-list {
-  background: rgba(22, 27, 34, 0.8);
+  background: #ffffff;
   border-radius: 18px;
   overflow: hidden;
   box-shadow: var(--shadow-light);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
 }
 
 .task-list-header {
@@ -198,8 +198,8 @@
   grid-template-columns: 40px 2fr 1fr 1fr 1fr 1fr 1fr;
   gap: 15px;
   padding: 15px;
-  background: rgba(13, 17, 23, 0.7);
-  border-bottom: 1px solid rgba(48, 54, 61, 0.7);
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
   font-weight: bold;
   align-items: center;
 }
@@ -209,12 +209,12 @@
   grid-template-columns: 40px 2fr 1fr 1fr 1fr 1fr 1fr;
   gap: 15px;
   padding: 15px;
-  border-bottom: 1px solid rgba(48, 54, 61, 0.6);
+  border-bottom: 1px solid var(--border);
   align-items: center;
 }
 
 .task-item:hover {
-  background: rgba(88, 166, 255, 0.08);
+  background: rgba(31, 32, 35, 0.08);
 }
 
 .task-item input[type="checkbox"] {
@@ -246,11 +246,11 @@
 
 .status-select {
   padding: 6px 10px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 14px;
   font-weight: bold;
-  background: rgba(13, 17, 23, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
 }
 
@@ -261,10 +261,10 @@
 
 .assign-dropdown {
   padding: 6px 10px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 12px;
-  background: rgba(13, 17, 23, 0.7);
+  background: #ffffff;
   cursor: pointer;
   min-width: 150px;
   transition: all 0.3s ease;
@@ -274,7 +274,7 @@
 .assign-dropdown:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.18);
+  box-shadow: 0 0 0 2px rgba(31, 32, 35, 0.18);
 }
 
 .due-date {
@@ -296,7 +296,7 @@
 }
 
 .task-actions button:first-child {
-  background: rgba(88, 166, 255, 0.9);
+  background: rgba(31, 32, 35, 0.25);
   color: #081018;
 }
 
@@ -319,13 +319,13 @@
 }
 
 .modal-content {
-  background: rgba(22, 27, 34, 0.95);
+  background: #ffffff;
   padding: 30px;
   border-radius: 18px;
   max-width: 400px;
   width: 90%;
   box-shadow: var(--shadow);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
 }
 
 .modal-content h3 {
@@ -337,11 +337,11 @@
 .modal-content select {
   width: 100%;
   padding: 10px;
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 14px;
   margin-bottom: 20px;
-  background: rgba(13, 17, 23, 0.7);
+  background: #ffffff;
   color: var(--primary-text);
 }
 
@@ -360,7 +360,7 @@
 }
 
 .modal-actions button:first-child {
-  background: rgba(88, 166, 255, 0.9);
+  background: rgba(31, 32, 35, 0.25);
   color: #081018;
 }
 
@@ -369,13 +369,13 @@
 }
 
 .modal-actions button:last-child {
-  background: rgba(22, 27, 34, 0.8);
+  background: #ffffff;
   color: var(--primary-text);
-  border: 1px solid rgba(48, 54, 61, 0.7);
+  border: 1px solid var(--border);
 }
 
 .modal-actions button:last-child:hover {
-  background: rgba(88, 166, 255, 0.12);
+  background: rgba(31, 32, 35, 0.12);
 }
 
 /* Loading and Error States */

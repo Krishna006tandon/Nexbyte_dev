@@ -1,6 +1,6 @@
 .intern-sidebar {
     width: 250px;
-    background-color: #161b22;
+    background-color: #ffffff;
     color: #c9d1d9;
     padding: 20px;
     min-height: 100vh;
@@ -47,5 +47,5 @@
 .intern-sidebar a:hover,
 .intern-sidebar a.active {
     background-color: #21262d;
-    color: #58a6ff;
+    color: var(--accent);
 }

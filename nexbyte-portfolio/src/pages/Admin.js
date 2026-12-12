@@ -16,6 +16,7 @@ import EmailAutomation from './EmailAutomation';
 import RoleManagement from './RoleManagement';
 import Modal from '../components/Modal';
 import CertificateAdminPanel from '../components/CertificateAdminPanel';
+import { buildCenteredBrandCrestInvoiceHtml } from '../utils/invoiceTemplate';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -1649,7 +1650,7 @@ const Admin = () => {
       alert('Client data is not available for this bill.');
       return;
     }
-    const clientData = clients.find(c => c._id === bill.client._id);
+    const clientData = clients.find(c => c._id === (bill.client._id || bill.client));
 
     if (!clientData) {
       alert('Full client data not found for this bill.');
@@ -1657,99 +1658,14 @@ const Admin = () => {
     }
 
     const projectDetails = bill.project ? projects.find(p => p._id === (bill.project._id || bill.project)) : null;
+    const projectName = bill.project?.projectName || projectDetails?.projectName || clientData?.projectName || 'Nexbyte Core Project';
 
-    const invoiceContent = `
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap');
-        body { font-family: 'Plus Jakarta Sans', Arial, sans-serif; color: #334155; line-height: 1.55; font-size: 10pt; margin: 0; max-width: 820px; padding: 20px; background-color: #ffffff; }
-        .invoice-header { background-color: #0f172a !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; color: #ffffff !important; padding: 40px; border-radius: 8px 8px 0 0; border-bottom: 6px solid #2563eb !important; display: flex; justify-content: space-between; align-items: flex-start; }
-        .company-brand h1 { font-size: 22pt; line-height: 1.1; margin: 0 0 5px 0; font-weight: 700; letter-spacing: -0.5px; color: #ffffff !important; }
-        .company-brand p { margin: 0; font-size: 9.5pt; color: #94a3b8 !important; }
-        .invoice-title-block { text-align: right; }
-        .invoice-title-block h2 { font-size: 22pt; font-weight: 700; margin: 0 0 8px 0; letter-spacing: 0.5px; color: #ffffff !important; }
-        .status-badge { display: inline-block; background-color: ${bill.status === 'Paid' ? '#059669' : '#dc2626'} !important; color: #ffffff !important; font-weight: 700; font-size: 9pt; text-transform: uppercase; letter-spacing: 1.5px; padding: 6px 16px; border-radius: 4px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        .details-container { display: flex; justify-content: space-between; border-left: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; padding: 30px 40px; background-color: #f8fafc; }
-        .billing-block { width: 48%; }
-        .billing-block h3 { font-size: 9pt; text-transform: uppercase; letter-spacing: 1px; color: #2563eb; margin: 0 0 10px 0; font-weight: 700; }
-        .billing-block p { margin: 0 0 4px 0; color: #334155; font-size: 9.5pt; }
-        table.invoice-table { width: 100%; border-collapse: collapse; margin: 0; page-break-inside: avoid; }
-        table.invoice-table th { background-color: #1e293b !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; color: #ffffff !important; font-weight: 600; text-align: left; padding: 12px; font-size: 8.5pt; border: 1px solid #1e293b; text-transform: uppercase; letter-spacing: 0.5px; }
-        table.invoice-table td { padding: 12px; font-size: 9.5pt; border: 1px solid #e2e8f0; color: #334155; }
-        .summary-wrapper { display: flex; justify-content: flex-end; border-left: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; padding: 20px 40px; background-color: #ffffff; }
-        .summary-table { width: 400px; font-size: 9.5pt; }
-        .summary-row { display: flex; justify-content: space-between; padding: 6px 0; }
-        .summary-total { border-top: 2px solid #0f172a; padding-top: 10px; margin-top: 6px; font-weight: 700; font-size: 11pt; color: #dc2626; }
-    </style>
-    <div class="invoice-box">
-        <div class="invoice-header">
-            <div class="company-brand">
-                <h1>Nexbyte Core</h1>
-                <p>Web Application &amp; Platform Engineering</p>
-            </div>
-            <div class="invoice-title-block">
-                <h2>INVOICE</h2>
-                <div class="status-badge">${bill.status || 'Unpaid'}</div>
-            </div>
-        </div>
-        <div class="details-container">
-            <div class="billing-block">
-                <h3>Billed To (Client)</h3>
-                <p><strong>Name:</strong> ${clientData?.contactPerson || 'N/A'}</p>
-                <p><strong>Company:</strong> ${clientData?.clientName || 'N/A'}</p>
-                <p><strong>Project:</strong> ${projectDetails?.projectName || clientData?.projectName || 'N/A'}</p>
-                <p><strong>Email:</strong> ${clientData?.email || 'N/A'}</p>
-                ${clientData?.billingAddress ? `<p><strong>Address:</strong> ${clientData.billingAddress}</p>` : ''}
-            </div>
-            <div class="billing-block" style="text-align: right;">
-                <h3>Invoice Logistics</h3>
-                <p><strong>Invoice No:</strong> ${bill._id}</p>
-                <p><strong>Date of Issue:</strong> ${new Date().toLocaleDateString()}</p>
-                <p><strong>Due Date:</strong> ${new Date(bill.dueDate).toLocaleDateString()}</p>
-            </div>
-        </div>
-        <table class="invoice-table">
-            <thead>
-                <tr>
-                    <th style="width: 10%;">Item</th>
-                    <th style="width: 70%;">Description</th>
-                    <th style="width: 20%; text-align: right;">Amount</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <td style="text-align: center; font-weight: 600; color: #334155;">01</td>
-                    <td><strong>${bill.description}</strong></td>
-                    <td style="text-align: right; font-weight: 600; color: #334155;">₹${(bill.amount || 0).toFixed(2)}</td>
-                </tr>
-            </tbody>
-        </table>
-        <div class="summary-wrapper">
-            <div class="summary-table">
-                <div class="summary-row">
-                    <span style="color: #64748b;">Total Bill Amount:</span>
-                    <span style="font-weight: 600; color: #0f172a;">₹${(bill.amount || 0).toFixed(2)}</span>
-                </div>
-                <div class="summary-row">
-                    <span style="color: #64748b;">Amount Paid:</span>
-                    <span style="font-weight: 600; color: #059669;">₹${(bill.paidAmount || 0).toFixed(2)}</span>
-                </div>
-                <div class="summary-row summary-total">
-                    <span>Amount Due:</span>
-                    <span>₹${Math.max((bill.amount || 0) - (bill.paidAmount || 0), 0).toFixed(2)}</span>
-                </div>
-            </div>
-        </div>
-        ${bill.otherDetails ? `
-        <div style="margin-top: 20px; padding: 15px; background-color: #f8fafc; border-radius: 6px; font-size: 9pt;">
-            <h4 style="margin: 0 0 5px 0; color: #334155; text-transform: uppercase; letter-spacing: 0.5px;">Other Details</h4>
-            <p style="margin: 0; color: #475569; white-space: pre-wrap;">${bill.otherDetails}</p>
-        </div>
-        ` : ''}
-        <p style="text-align: center; margin-top: 40px; font-size: 8.5pt; color: #94a3b8; font-style: italic;">
-            Thank you for choosing Nexbyte Core!
-        </p>
-    </div>
-    `;
+    const invoiceContent = buildCenteredBrandCrestInvoiceHtml({
+      bill,
+      client: clientData,
+      projectName,
+      items: bill.items,
+    });
 
     const element = document.createElement('div');
     element.innerHTML = invoiceContent;
@@ -1998,14 +1914,25 @@ const Admin = () => {
     const combinedDescription = invoiceGenData.items.map(i => i.description).join(', ');
 
     try {
+      const normalizedItems = invoiceGenData.items.map((item) => ({
+        description: item.description,
+        amount: Number(item.amount || 0),
+      }));
+      const resolvedPaidAmount =
+        invoiceGenData.status === 'Paid'
+          ? totalAmount
+          : Number(invoiceGenData.paidAmount || 0);
+
       const payload = {
         client: invoiceGenData.client,
         project: invoiceGenData.project || null,
         amount: totalAmount,
-        paidAmount: invoiceGenData.paidAmount,
+        paidAmount: resolvedPaidAmount,
+        currentPaid: resolvedPaidAmount,
         dueDate: invoiceGenData.dueDate,
         status: invoiceGenData.status,
         description: combinedDescription,
+        items: normalizedItems,
         otherDetails: invoiceGenData.otherDetails
       };
 
@@ -2023,107 +1950,18 @@ const Admin = () => {
         throw new Error(savedBill.message || 'Failed to save bill');
       }
 
-      setSuccessMessage('Invoice saved to database. Generating PDF...');
-      
+      setSuccessMessage('Invoice saved, emailed to client, and generating PDF...');
+
       const clientDetails = clients.find(c => c._id === invoiceGenData.client);
       const projectDetails = projects.find(p => p._id === invoiceGenData.project);
+      const projectName = projectDetails?.projectName || clientDetails?.projectName || 'Nexbyte Core Project';
 
-      const itemsHtml = invoiceGenData.items.map((item, index) => `
-        <tr>
-            <td style="text-align: center; font-weight: 600; color: #334155;">${String(index + 1).padStart(2, '0')}</td>
-            <td><strong>${item.description}</strong></td>
-            <td style="text-align: right; font-weight: 600; color: #334155;">₹${Number(item.amount).toFixed(2)}</td>
-        </tr>
-      `).join('');
-
-      const invoiceContent = `
-      <style>
-          @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap');
-          body { font-family: 'Plus Jakarta Sans', Arial, sans-serif; color: #334155; line-height: 1.55; font-size: 10pt; margin: 0; max-width: 820px; padding: 20px; background-color: #ffffff; }
-          .invoice-header { background-color: #0f172a !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; color: #ffffff !important; padding: 40px; border-radius: 8px 8px 0 0; border-bottom: 6px solid #2563eb !important; display: flex; justify-content: space-between; align-items: flex-start; }
-          .company-brand h1 { font-size: 22pt; line-height: 1.1; margin: 0 0 5px 0; font-weight: 700; letter-spacing: -0.5px; color: #ffffff !important; }
-          .company-brand p { margin: 0; font-size: 9.5pt; color: #94a3b8 !important; }
-          .invoice-title-block { text-align: right; }
-          .invoice-title-block h2 { font-size: 22pt; font-weight: 700; margin: 0 0 8px 0; letter-spacing: 0.5px; color: #ffffff !important; }
-          .status-badge { display: inline-block; background-color: ${invoiceGenData.status === 'Paid' ? '#059669' : '#dc2626'} !important; color: #ffffff !important; font-weight: 700; font-size: 9pt; text-transform: uppercase; letter-spacing: 1.5px; padding: 6px 16px; border-radius: 4px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          .details-container { display: flex; justify-content: space-between; border-left: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; padding: 30px 40px; background-color: #f8fafc; }
-          .billing-block { width: 48%; }
-          .billing-block h3 { font-size: 9pt; text-transform: uppercase; letter-spacing: 1px; color: #2563eb; margin: 0 0 10px 0; font-weight: 700; }
-          .billing-block p { margin: 0 0 4px 0; color: #334155; font-size: 9.5pt; }
-          table.invoice-table { width: 100%; border-collapse: collapse; margin: 0; page-break-inside: avoid; }
-          table.invoice-table th { background-color: #1e293b !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; color: #ffffff !important; font-weight: 600; text-align: left; padding: 12px; font-size: 8.5pt; border: 1px solid #1e293b; text-transform: uppercase; letter-spacing: 0.5px; }
-          table.invoice-table td { padding: 12px; font-size: 9.5pt; border: 1px solid #e2e8f0; color: #334155; }
-          .summary-wrapper { display: flex; justify-content: flex-end; border-left: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; padding: 20px 40px; background-color: #ffffff; }
-          .summary-table { width: 400px; font-size: 9.5pt; }
-          .summary-row { display: flex; justify-content: space-between; padding: 6px 0; }
-          .summary-total { border-top: 2px solid #0f172a; padding-top: 10px; margin-top: 6px; font-weight: 700; font-size: 11pt; color: #dc2626; }
-      </style>
-      <div class="invoice-box">
-          <div class="invoice-header">
-              <div class="company-brand">
-                  <h1>Nexbyte Core</h1>
-                  <p>Web Application &amp; Platform Engineering</p>
-              </div>
-              <div class="invoice-title-block">
-                  <h2>INVOICE</h2>
-                  <div class="status-badge">${invoiceGenData.status}</div>
-              </div>
-          </div>
-          <div class="details-container">
-              <div class="billing-block">
-                  <h3>Billed To (Client)</h3>
-                  <p><strong>Name:</strong> ${clientDetails?.contactPerson || 'N/A'}</p>
-                  <p><strong>Company:</strong> ${clientDetails?.clientName || 'N/A'}</p>
-                  <p><strong>Project:</strong> ${projectDetails?.projectName || clientDetails?.projectName || 'N/A'}</p>
-                  <p><strong>Email:</strong> ${clientDetails?.email || 'N/A'}</p>
-                  ${clientDetails?.billingAddress ? `<p><strong>Address:</strong> ${clientDetails.billingAddress}</p>` : ''}
-              </div>
-              <div class="billing-block" style="text-align: right;">
-                  <h3>Invoice Logistics</h3>
-                  <p><strong>Invoice No:</strong> ${savedBill._id}</p>
-                  <p><strong>Date of Issue:</strong> ${new Date().toLocaleDateString()}</p>
-                  <p><strong>Due Date:</strong> ${new Date(invoiceGenData.dueDate).toLocaleDateString()}</p>
-              </div>
-          </div>
-          <table class="invoice-table">
-              <thead>
-                  <tr>
-                      <th style="width: 10%;">Item</th>
-                      <th style="width: 70%;">Description</th>
-                      <th style="width: 20%; text-align: right;">Amount</th>
-                  </tr>
-              </thead>
-              <tbody>
-                  ${itemsHtml}
-              </tbody>
-          </table>
-          <div class="summary-wrapper">
-              <div class="summary-table">
-                  <div class="summary-row">
-                      <span style="color: #64748b;">Total Bill Amount:</span>
-                      <span style="font-weight: 600; color: #0f172a;">₹${totalAmount.toFixed(2)}</span>
-                  </div>
-                  <div class="summary-row">
-                      <span style="color: #64748b;">Amount Paid:</span>
-                      <span style="font-weight: 600; color: #059669;">₹${Number(invoiceGenData.paidAmount).toFixed(2)}</span>
-                  </div>
-                  <div class="summary-row summary-total">
-                      <span>Amount Due:</span>
-                      <span>₹${Math.max(totalAmount - Number(invoiceGenData.paidAmount), 0).toFixed(2)}</span>
-                  </div>
-              </div>
-          </div>
-          ${invoiceGenData.otherDetails ? `
-          <div style="margin-top: 20px; padding: 15px; background-color: #f8fafc; border-radius: 6px; font-size: 9pt;">
-              <h4 style="margin: 0 0 5px 0; color: #334155; text-transform: uppercase; letter-spacing: 0.5px;">Other Details</h4>
-              <p style="margin: 0; color: #475569; white-space: pre-wrap;">${invoiceGenData.otherDetails}</p>
-          </div>
-          ` : ''}
-          <p style="text-align: center; margin-top: 40px; font-size: 8.5pt; color: #94a3b8; font-style: italic;">
-              Thank you for choosing Nexbyte Core!
-          </p>
-      </div>
-      `;
+      const invoiceContent = buildCenteredBrandCrestInvoiceHtml({
+        bill: savedBill,
+        client: clientDetails,
+        projectName,
+        items: normalizedItems,
+      });
 
       const element = document.createElement('div');
       element.innerHTML = invoiceContent;
@@ -3045,7 +2883,9 @@ const Admin = () => {
                               <tr>
                                 <td>
                                   <p>Total: ₹{bill.amount}</p>
-                                  <p>Paid: ₹{bill.paidAmount || 0}</p>
+                                  <p>Current Paid: ₹{bill.currentPaid ?? (bill.paidAmount || 0)}</p>
+                                  <p>Total Paid: ₹{bill.paidAmount || 0}</p>
+                                  <p>Remaining: ₹{Math.max((bill.amount || 0) - (bill.paidAmount || 0), 0)}</p>
                                 </td>
                                 <td>{bill.description}</td>
                                 <td>{new Date(bill.dueDate).toLocaleDateString()}</td>

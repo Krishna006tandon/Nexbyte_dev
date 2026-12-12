@@ -74,7 +74,9 @@ const Navbar = () => {
   return (
     <header className="header">
       <nav className="navbar">
-        <NavLink className="nav-logo" to="/" onClick={closeNav}>Nexbyte_Core</NavLink>
+        <NavLink className="nav-logo" to="/" onClick={closeNav} aria-label="Nexbyte Core Home">
+          <img src="/nexbyte-logo.png" alt="Nexbyte Core" className="nav-logo-img" />
+        </NavLink>
         <div className={`nav-menu ${!isNavCollapsed ? 'show' : ''}`}>
           <NavLink className="nav-link" to="/" end onClick={closeNav}>Home</NavLink>
           <NavLink className="nav-link" to="/about" onClick={closeNav}>About</NavLink>

@@ -1,175 +1,94 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Nexbyte_Core Invoice</title>
-    <style>
-        body {
-            font-family: 'Poppins', sans-serif;
-            background-color: #0d1117;
-            color: #c9d1d9;
-            margin: 0;
-            padding: 20px;
-        }
-        .invoice-box {
-            max-width: 800px;
-            margin: auto;
-            padding: 50px;
-            background-color: #161b22;
-            border: 1px solid #30363d;
-            border-radius: 15px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
-        }
-        .header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            margin-bottom: 50px;
-        }
-        .header .logo {
-            max-width: 150px;
-        }
-        .company-details h1 {
-            margin: 0;
-            color: #58a6ff;
-            font-size: 2.2em;
-            font-weight: 600;
-        }
-        .details {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 50px;
-        }
-        .client-details, .invoice-details {
-            width: 48%;
-        }
-        .client-details strong, .invoice-details strong {
-            color: #58a6ff;
-            display: block;
-            margin-bottom: 10px;
-            font-weight: 500;
-        }
-        .items-table {
-            width: 100%;
-            border-collapse: collapse;
-        }
-        .items-table thead th {
-            background-color: #21262d;
-            color: #f0f6fc;
-            padding: 15px;
-            text-align: left;
-            font-weight: 500;
-            text-transform: uppercase;
-            font-size: 0.85em;
-            border-bottom: 1px solid #30363d;
-        }
-        .items-table tbody tr {
-            border-bottom: 1px solid #30363d;
-        }
-        .items-table tbody tr:last-child {
-            border-bottom: none;
-        }
-        .items-table td {
-            padding: 20px 15px;
-        }
-        .items-table .description {
-            font-weight: 500;
-        }
-        .items-table .qty, .items-table .rate, .items-table .amount {
-            text-align: right;
-        }
-        .total-section {
-            margin-top: 30px;
-            text-align: right;
-        }
-        .total-section .grand-total {
-            font-size: 1.6em;
-            font-weight: 600;
-            color: #58a6ff;
-        }
-        .footer {
-            margin-top: 50px;
-            padding-top: 20px;
-            border-top: 1px solid #30363d;
-            font-size: 0.9em;
-            color: #8b949e;
-            text-align: center;
-        }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nexbyte Core — Official Invoice</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      margin: 0;
+      padding: 28px 16px;
+    }
+    .invoice-box {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 38px 44px;
+      background-color: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    }
+  </style>
 </head>
-
 <body>
-    <div class="invoice-box">
-        <header class="header">
-            <div class="logo">
-                <img src="/logobill.jpg" alt="Nexbyte_Core Logo" style="max-width: 180px;">
-            </div>
-            <div class="company-details">
-                <h1>INVOICE</h1>
-            </div>
-        </header>
-        <section class="details">
-            <div class="client-details">
-                <strong>BILL TO:</strong>
-                <div>Client Name Ltd.</div>
-                <div>456 Business Park</div>
-                <div>Mumbai, MH 400001</div>
-                <div>client@email.com</div>
-            </div>
-            <div class="invoice-details">
-                <div><strong>Invoice #:</strong> INV-00123</div>
-                <div><strong>Date:</strong> October 27, 2025</div>
-                <div><strong>Due Date:</strong> November 10, 2025</div>
-            </div>
-        </section>
-        <table class="items-table">
-            <thead>
-                <tr>
-                    <th>Description</th>
-                    <th class="qty">Qty</th>
-                    <th class="rate">Rate</th>
-                    <th class="amount">Amount</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr>
-                    <td class="description">
-                        <strong>E-commerce Website Development</strong>
-                    </td>
-                    <td class="qty">1</td>
-                    <td class="rate">₹80,000</td>
-                    <td class="amount">₹80,000</td>
-                </tr>
-                <tr>
-                    <td class="description">
-                        <strong>Custom API Development</strong>
-                    </td>
-                    <td class="qty">10</td>
-                    <td class="rate">₹2,000</td>
-                    <td class="amount">₹20,000</td>
-                </tr>
-                <tr>
-                    <td class="description">
-                        <strong>Monthly Server Maintenance</strong>
-                    </td>
-                    <td class="qty">1</td>
-                    <td class="rate">₹5,000</td>
-                    <td class="amount">₹5,000</td>
-                </tr>
-            </tbody>
-        </table>
-        <section class="total-section">
-            <div class="grand-total">
-                <strong>TOTAL DUE:</strong> ₹1,23,900.00
-            </div>
-        </section>
-        <footer class="footer">
-            <div>Payment due within 15 days.</div>
-            <div>Thank you for choosing Nexbyte_Core!</div>
-        </footer>
+  <div class="invoice-box">
+    <div style="text-align: center; padding-bottom: 22px; border-bottom: 1px solid #e2e8f0;">
+      <div style="display: flex; align-items: center; gap: 20px; justify-content: center;">
+        <div style="flex: 1; height: 1px; background: #e2e8f0;"></div>
+        <img src="/nexbyte-invoice-logo.png" alt="Nexbyte Core Logo" style="height: 64px; width: auto; display: block;" />
+        <div style="flex: 1; height: 1px; background: #e2e8f0;"></div>
+      </div>
+      <div style="font-size: 12.5px; font-weight: 600; color: #475569; margin-top: 8px; letter-spacing: 0.08em; text-transform: uppercase;">
+        B2B Marketplace &amp; Admin Portal
+      </div>
+      <div style="margin-top: 14px; display: inline-flex; align-items: center; gap: 12px;">
+        <span style="font-size: 13px; font-weight: 700; letter-spacing: 0.14em; color: #0f172a; text-transform: uppercase;">Official Invoice</span>
+        <span style="color: #cbd5e1;">|</span>
+        <span style="font-size: 12px; font-family: monospace; color: #334155; font-weight: 600;">INV-00123</span>
+        <span style="display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; background:#fef2f2; color:#b91c1c; border:1px solid #fecaca;">Unpaid</span>
+      </div>
     </div>
-</body>
 
+    <div style="display: flex; justify-content: space-between; gap: 28px; padding: 22px 0; border-bottom: 1px solid #e2e8f0;">
+      <div style="width: 54%;">
+        <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #64748b; margin-bottom: 8px;">Billed To</div>
+        <div style="font-size: 14.5px; font-weight: 700; color: #0f172a;">Client Name Ltd.</div>
+        <div style="font-size: 12.5px; color: #334155; margin-top: 4px;">client@email.com</div>
+        <div style="font-size: 12px; color: #64748b; margin-top: 4px;">456 Business Park, Mumbai, MH 400001</div>
+      </div>
+      <div style="width: 44%; text-align: right;">
+        <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #64748b; margin-bottom: 8px;">Project &amp; Logistics</div>
+        <div style="font-size: 13px; font-weight: 600; color: #0f172a;">B2B Marketplace &amp; Admin Portal</div>
+        <div style="font-size: 12.5px; color: #475569; margin-top: 6px;">Issued: <strong style="color: #0f172a;">12 Dec 2026</strong></div>
+        <div style="font-size: 12.5px; color: #475569; margin-top: 4px;">Due Date: <strong style="color: #0f172a;">27 Dec 2026</strong></div>
+      </div>
+    </div>
+
+    <table style="width: 100%; border-collapse: collapse; margin-top: 20px;">
+      <thead>
+        <tr style="background: #f8fafc; border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0;">
+          <th style="padding: 11px 12px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: #475569; text-align: left; width: 56px;">Item</th>
+          <th style="padding: 11px 12px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: #475569; text-align: left;">Description</th>
+          <th style="padding: 11px 12px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: #475569; text-align: right; width: 150px;">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom: 1px solid #f1f5f9;">
+          <td style="padding: 13px 12px; font-size: 12.5px; color: #64748b; font-weight: 600;">01</td>
+          <td style="padding: 13px 12px; font-size: 13px; color: #0f172a; font-weight: 500;">E-commerce Website Development</td>
+          <td style="padding: 13px 12px; font-size: 13px; color: #0f172a; font-weight: 600; text-align: right;">₹80,000.00</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div style="display: flex; justify-content: flex-end; margin-top: 22px;">
+      <div style="width: 320px; border-top: 1px solid #cbd5e1; padding-top: 12px;">
+        <div style="display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; color: #475569;"><span>Total Bill</span><strong style="color: #0f172a;">₹80,000.00</strong></div>
+        <div style="display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; color: #475569;"><span>Current Paid</span><strong style="color: #0284c7;">₹0.00</strong></div>
+        <div style="display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; color: #475569;"><span>Total Paid</span><strong style="color: #059669;">₹0.00</strong></div>
+        <div style="display: flex; justify-content: space-between; font-size: 15.5px; font-weight: 700; padding: 10px 0 0 0; margin-top: 6px; border-top: 2px solid #0f172a; color: #b91c1c;">
+          <span>Remaining Amount</span><span>₹80,000.00</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="text-align: center; margin-top: 24px; font-size: 12px; color: #94a3b8;">
+      Thank you for choosing Nexbyte Core!
+    </div>
+  </div>
+</body>
 </html>

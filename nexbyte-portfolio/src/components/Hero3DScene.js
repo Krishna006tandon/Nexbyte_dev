@@ -33,10 +33,10 @@ function TechCore() {
       <mesh ref={wireframeRef}>
         <icosahedronGeometry args={[2.1, 1]} />
         <meshBasicMaterial
-          color="#38bdf8"
+          color="#5e6065"
           wireframe
           transparent
-          opacity={0.35}
+          opacity={0.38}
         />
       </mesh>
 
@@ -44,11 +44,11 @@ function TechCore() {
       <mesh ref={meshRef}>
         <octahedronGeometry args={[1.5, 0]} />
         <meshStandardMaterial
-          color="#1e293b"
-          roughness={0.15}
+          color="#1f2023"
+          roughness={0.22}
           metalness={0.85}
-          emissive="#0284c7"
-          emissiveIntensity={0.4}
+          emissive="#474a50"
+          emissiveIntensity={0.28}
           wireframe={false}
         />
       </mesh>
@@ -57,21 +57,21 @@ function TechCore() {
       <mesh ref={innerCoreRef}>
         <sphereGeometry args={[0.65, 16, 16]} />
         <meshBasicMaterial
-          color="#60a5fa"
+          color="#9ca3af"
           wireframe
           transparent
-          opacity={0.8}
+          opacity={0.75}
         />
       </mesh>
 
       {/* Orbiting Equatorial Ring */}
       <mesh rotation={[Math.PI / 3, 0, 0]}>
         <torusGeometry args={[2.5, 0.02, 16, 100]} />
-        <meshBasicMaterial color="#38bdf8" transparent opacity={0.6} />
+        <meshBasicMaterial color="#1f2023" transparent opacity={0.45} />
       </mesh>
       <mesh rotation={[-Math.PI / 4, Math.PI / 4, 0]}>
         <torusGeometry args={[2.7, 0.015, 16, 100]} />
-        <meshBasicMaterial color="#818cf8" transparent opacity={0.4} />
+        <meshBasicMaterial color="#5e6065" transparent opacity={0.4} />
       </mesh>
     </group>
   );
@@ -110,9 +110,9 @@ function ParticleField({ count = 120 }) {
       </bufferGeometry>
       <pointsMaterial
         size={0.07}
-        color="#38bdf8"
+        color="#5e6065"
         transparent
-        opacity={0.7}
+        opacity={0.65}
         sizeAttenuation
       />
     </points>
@@ -135,9 +135,9 @@ export function FallbackOrb() {
         width: '220px',
         height: '220px',
         borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(56,189,248,0.3) 0%, rgba(30,58,138,0.2) 60%, transparent 80%)',
-        border: '1px solid rgba(56,189,248,0.4)',
-        boxShadow: '0 0 50px rgba(56,189,248,0.25)',
+        background: 'radial-gradient(circle, rgba(94,96,101,0.22) 0%, rgba(31,32,35,0.12) 60%, transparent 80%)',
+        border: '1px solid rgba(94,96,101,0.35)',
+        boxShadow: '0 0 40px rgba(31,32,35,0.12)',
         animation: 'pulse 3s infinite ease-in-out'
       }} />
     </div>
@@ -174,9 +174,9 @@ export default function Hero3DScene() {
             dpr={[1, 2]}
             gl={{ antialias: true, alpha: true }}
           >
-            <ambientLight intensity={0.7} />
-            <pointLight position={[10, 10, 10]} intensity={1.5} color="#38bdf8" />
-            <pointLight position={[-10, -10, -5]} intensity={1} color="#a855f7" />
+            <ambientLight intensity={0.9} />
+            <pointLight position={[10, 10, 10]} intensity={1.5} color="#ffffff" />
+            <pointLight position={[-10, -10, -5]} intensity={1} color="#9ca3af" />
             
             <Float speed={2} rotationIntensity={0.6} floatIntensity={0.8}>
               <TechCore />

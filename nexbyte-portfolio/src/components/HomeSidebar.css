@@ -11,7 +11,8 @@
 
 .home-sidebar {
   width: 250px;
-  background: rgba(13, 17, 23, 0.95);
+  background: #ffffff;
+  border-right: 1px solid var(--border);
   padding: 30px 20px;
   display: flex;
   flex-direction: column;
@@ -46,7 +47,7 @@
 }
 
 .home-sidebar a:hover {
-  background-color: rgba(88, 166, 255, 0.12);
-  color: var(--accent-hover);
+  background-color: var(--surface);
+  color: var(--accent);
   transform: translateX(4px);
 }

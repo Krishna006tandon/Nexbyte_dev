@@ -16,9 +16,9 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 1px;
-  background: rgba(56, 189, 248, 0.12);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: rgba(31, 32, 35, 0.12);
+  color: var(--accent);
+  border: 1px solid rgba(31, 32, 35, 0.25);
   border-radius: 20px;
   margin-bottom: 1rem;
 }
@@ -26,7 +26,7 @@
 .page-title {
   font-size: clamp(2.2rem, 4.5vw, 3.2rem);
   font-weight: 800;
-  color: #fff;
+  color: var(--primary-text);
   letter-spacing: -0.5px;
   margin-bottom: 1rem;
 }
@@ -52,7 +52,7 @@
   padding: 12px 22px;
   font-size: 0.95rem;
   font-weight: 600;
-  background: rgba(22, 27, 34, 0.8);
+  background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 14px;
   color: var(--primary-text);
@@ -61,15 +61,15 @@
 }
 
 .tab-btn:hover {
-  border-color: rgba(56, 189, 248, 0.4);
-  color: #fff;
+  border-color: rgba(31, 32, 35, 0.25);
+  color: var(--primary-text);
 }
 
 .tab-btn.active {
-  background: rgba(56, 189, 248, 0.15);
-  border-color: #38bdf8;
-  color: #38bdf8;
-  box-shadow: 0 0 16px rgba(56, 189, 248, 0.2);
+  background: rgba(31, 32, 35, 0.15);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 16px rgba(31, 32, 35, 0.20);
 }
 
 /* Main Grid */
@@ -88,16 +88,16 @@
 
 /* Contact Info Card */
 .contact-info-card {
-  background: linear-gradient(160deg, rgba(22, 27, 34, 0.95), rgba(15, 23, 42, 0.95));
-  border: 1px solid rgba(48, 54, 61, 0.8);
+  background: linear-gradient(160deg, #ffffff 0%, #f4f5f8 100%), #ffffff);
+  border: 1px solid var(--border);
   border-radius: 20px;
   padding: 2.2rem;
-  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 15px 35px rgba(31, 32, 35, 0.12);
 }
 
 .contact-info-card h3 {
   font-size: 1.4rem;
-  color: #fff;
+  color: var(--primary-text);
   margin-top: 0;
   margin-bottom: 0.6rem;
 }
@@ -121,7 +121,7 @@
   align-items: center;
   gap: 14px;
   padding: 12px 14px;
-  background: rgba(13, 17, 23, 0.7);
+  background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 12px;
   color: var(--primary-text);
@@ -130,8 +130,8 @@
 }
 
 .info-row:hover {
-  border-color: rgba(56, 189, 248, 0.4);
-  background: rgba(22, 27, 34, 0.9);
+  border-color: rgba(31, 32, 35, 0.25);
+  background: #ffffff;
 }
 
 .whatsapp-highlight {
@@ -146,7 +146,7 @@
 
 .info-icon {
   font-size: 1.25rem;
-  color: #38bdf8;
+  color: var(--accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -163,7 +163,7 @@
 
 .info-row strong {
   font-size: 0.88rem;
-  color: #fff;
+  color: var(--primary-text);
 }
 
 .info-row span {
@@ -172,14 +172,14 @@
 }
 
 .consultation-perks {
-  background: rgba(15, 23, 42, 0.6);
+  background: #ffffff;
   border-radius: 12px;
   padding: 1.2rem;
 }
 
 .consultation-perks h4 {
   font-size: 0.92rem;
-  color: #38bdf8;
+  color: var(--accent);
   margin-top: 0;
   margin-bottom: 0.8rem;
 }
@@ -195,17 +195,17 @@
 
 .consultation-perks li {
   font-size: 0.82rem;
-  color: #cbd5e1;
+  color: var(--secondary-text);
   line-height: 1.4;
 }
 
 /* Interactive Right Panel */
 .contact-interactive-panel {
-  background: linear-gradient(160deg, rgba(22, 27, 34, 0.95), rgba(15, 23, 42, 0.95));
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: linear-gradient(160deg, #ffffff 0%, #f4f5f8 100%), #ffffff);
+  border: 1px solid rgba(31, 32, 35, 0.25);
   border-radius: 20px;
   padding: 2.5rem;
-  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 20px 45px rgba(31, 32, 35, 0.12);
 }
 
 @media (max-width: 600px) {
@@ -220,7 +220,7 @@
 
 .panel-head h3 {
   font-size: 1.5rem;
-  color: #fff;
+  color: var(--primary-text);
   margin-top: 0;
   margin-bottom: 0.4rem;
 }
@@ -246,7 +246,7 @@
 .step-label {
   font-size: 0.92rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--primary-text);
   margin-bottom: 0.8rem;
 }
 
@@ -262,7 +262,7 @@
   font-size: 0.82rem;
   font-weight: 600;
   text-align: center;
-  background: rgba(13, 17, 23, 0.8);
+  background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 10px;
   color: var(--primary-text);
@@ -271,14 +271,14 @@
 }
 
 .date-pill:hover {
-  border-color: rgba(56, 189, 248, 0.4);
+  border-color: rgba(31, 32, 35, 0.25);
 }
 
 .date-pill.active {
-  background: rgba(56, 189, 248, 0.15);
-  border-color: #38bdf8;
-  color: #38bdf8;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.2);
+  background: rgba(31, 32, 35, 0.15);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 10px rgba(31, 32, 35, 0.20);
 }
 
 /* Slots Grid */
@@ -295,7 +295,7 @@
   gap: 8px;
   padding: 10px 12px;
   font-size: 0.82rem;
-  background: rgba(13, 17, 23, 0.8);
+  background: #ffffff;
   border: 1px solid var(--border);
   border-radius: 10px;
   color: var(--primary-text);
@@ -304,13 +304,13 @@
 }
 
 .slot-pill:hover {
-  border-color: rgba(56, 189, 248, 0.4);
+  border-color: rgba(31, 32, 35, 0.25);
 }
 
 .slot-pill.active {
-  background: rgba(56, 189, 248, 0.15);
-  border-color: #38bdf8;
-  color: #38bdf8;
+  background: rgba(31, 32, 35, 0.15);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .submit-booking-btn {
@@ -334,13 +334,13 @@
 
 .booking-success-box h3 {
   font-size: 1.8rem;
-  color: #fff;
+  color: var(--primary-text);
   margin-bottom: 0.6rem;
 }
 
 .success-sub {
   font-size: 1.05rem;
-  color: #e2e8f0;
+  color: var(--primary-text);
   max-width: 500px;
   margin: 0 auto 0.8rem;
 }
@@ -365,7 +365,7 @@
   gap: 8px;
   padding: 12px 20px;
   background: #ea4335;
-  color: #fff;
+  color: var(--primary-text);
   font-weight: 600;
   border-radius: 10px;
   text-decoration: none;
@@ -376,6 +376,6 @@
 
 .btn-calendar:hover {
   background: #d93025;
-  color: #fff;
+  color: var(--primary-text);
   transform: translateY(-2px);
 }
