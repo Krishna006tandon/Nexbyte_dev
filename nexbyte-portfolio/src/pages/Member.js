@@ -702,8 +702,8 @@ const Member = () => {
                   <p className="stat-number">{progressData.completedTasks}</p>
                 </div>
                 <div className="stat-card">
-                  <h4>Earned Rewards</h4>
-                  <p className="stat-number">₹{progressData.earnedRewards.toLocaleString('en-IN')}</p>
+                  <h4>Current Credits</h4>
+                  <p className="stat-number">{Number(userData?.credits || 0).toLocaleString('en-IN')} cr</p>
                 </div>
               </div>
 
@@ -714,7 +714,7 @@ const Member = () => {
                     <p><strong>Name:</strong> {displayName}</p>
                     <p><strong>Email:</strong> {userData?.email}</p>
                     <p><strong>Role:</strong> {userData?.role}</p>
-                    <p><strong>Unpaid Credits:</strong> {Number(userData?.credits || 0).toLocaleString('en-IN')} cr</p>
+                    <p><strong>Current Credits:</strong> {Number(userData?.credits || 0).toLocaleString('en-IN')} cr</p>
                     <p><strong>Paid Credits:</strong> {Number(userData?.paidCredits || 0).toLocaleString('en-IN')} cr (₹{Number(userData?.paidAmountInINR || 0).toLocaleString('en-IN')})</p>
                     <p>
                       <strong>Payable Amount (Est.):</strong>{' '}
@@ -967,7 +967,7 @@ const Member = () => {
                 </div>
                 <div className="stat-item">
                   <span className="stat-value">{Number(userData?.credits || 0).toLocaleString('en-IN')} cr</span>
-                  <span className="stat-label">Unpaid Credits</span>
+                  <span className="stat-label">Current Credits</span>
                 </div>
                 <div className="stat-item">
                   <span className="stat-value">₹{Number(userData?.paidAmountInINR || 0).toLocaleString('en-IN')}</span>

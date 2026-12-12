@@ -2807,7 +2807,7 @@ const Admin = () => {
                           </strong>
                         </div>
                         <div style={{ fontSize: '0.78rem', color: summary.unpaidCredits > 0 ? '#d97706' : '#6b7280' }}>
-                          Unpaid: {summary.unpaidCredits.toLocaleString('en-IN')} cr ({summary.multiplierPercent}%)
+                          Current: {summary.unpaidCredits.toLocaleString('en-IN')} cr ({summary.multiplierPercent}%)
                         </div>
                         <div style={{ fontSize: '0.78rem', color: '#059669' }}>
                           Paid: {summary.paidCredits.toLocaleString('en-IN')} cr (₹{summary.paidAmountInINR.toLocaleString('en-IN')})
@@ -4563,18 +4563,18 @@ const Admin = () => {
           >
             <div style={{ display: 'grid', gap: '12px' }}>
               <p style={{ margin: 0 }}>
-                <strong>Current Balance:</strong> ₹{Number(creditModal.currentCredits || 0).toLocaleString('en-IN')}
+                <strong>Current Credits:</strong> {Number(creditModal.currentCredits || 0).toLocaleString('en-IN')} cr
               </p>
               <select
                 value={creditModal.type}
                 onChange={(e) => setCreditModal((prev) => ({ ...prev, type: e.target.value }))}
               >
-                <option value="adjustment">Adjustment (Add / Deduct Bonus)</option>
+                <option value="adjustment">Adjustment (Add / Deduct Bonus Credits)</option>
                 <option value="redeemed">Mark Redeemed / Paid Out</option>
               </select>
               <input
                 type="number"
-                placeholder={creditModal.type === 'redeemed' ? 'Amount redeemed (₹)' : 'Amount (e.g. 500 or -200)'}
+                placeholder={creditModal.type === 'redeemed' ? 'Credits to settle / mark paid (cr)' : 'Credits amount (e.g. 500 or -200)'}
                 value={creditModal.amount}
                 onChange={(e) => setCreditModal((prev) => ({ ...prev, amount: e.target.value }))}
               />
@@ -4617,7 +4617,7 @@ const Admin = () => {
                       }
                       setMembers((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
                       setCreditModal({ open: false, userId: '', email: '', currentCredits: 0, type: 'adjustment', amount: '', reason: '' });
-                      setSuccessMessage(`Credits updated for ${updated.email}. New balance: ₹${updated.credits}`);
+                      setSuccessMessage(`Credits updated for ${updated.email}. Current Credits: ${updated.credits} cr`);
                     } catch (err) {
                       setErrorMessage(err.message || 'Failed to update credits');
                     } finally {
