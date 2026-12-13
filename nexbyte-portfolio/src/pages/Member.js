@@ -739,12 +739,23 @@ const Member = () => {
                     <p><strong>Overdue:</strong> {progressData.overdueTasks}</p>
                     <p><strong>Completion Rate:</strong> {progressData.completionRate}%</p>
                     <p>
-                      <strong>Auto Performance Score:</strong>{' '}
-                      {Number(userData?.performanceMetrics?.performanceScore ?? progressData.completionRate)}%
+                      <strong>Strict Performance Score:</strong>{' '}
+                      {Number(userData?.performanceMetrics?.performanceScore ?? 0)}%
                       {userData?.performanceMetrics?.performanceTierLabel
                         ? ` (${userData.performanceMetrics.performanceTierLabel})`
                         : ''}
                     </p>
+                    {userData?.performanceMetrics && (
+                      <p style={{ fontSize: '0.82rem', color: '#5e6065' }}>
+                        <strong>Score Breakdown:</strong> Weighted {userData.performanceMetrics.weightedCompletionRate}%
+                        {userData.performanceMetrics.totalPenalties > 0
+                          ? ` • Penalties: -${userData.performanceMetrics.totalPenalties} pts`
+                          : ' • Penalties: 0 pts'}
+                        {userData.performanceMetrics.consistencyFactor < 1
+                          ? ` • Min-3 Task Cap: ${Math.round(userData.performanceMetrics.consistencyFactor * 100)}%`
+                          : ''}
+                      </p>
+                    )}
                     <p><strong>Active Time Logged:</strong> {formatDuration(progressData.totalTrackedSeconds)}</p>
                   </div>
                 </div>

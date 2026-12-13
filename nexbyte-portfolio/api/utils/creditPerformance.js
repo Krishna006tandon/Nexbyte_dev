@@ -26,6 +26,15 @@ const isInProgressStatus = (s) => {
   );
 };
 
+const isDefectStatus = (s) => normalizeStatus(s) === 'defect';
+
+const getPriorityWeight = (priority) => {
+  const p = String(priority || 'medium').trim().toLowerCase();
+  if (p === 'high') return 3;
+  if (p === 'low') return 1;
+  return 2;
+};
+
 function getTaskActiveSeconds(task) {
   const base = Number(task?.totalActiveSeconds) || 0;
   if (!isInProgressStatus(task?.status)) return base;
@@ -77,10 +86,14 @@ async function getOrCreatePayoutConfig() {
 }
 
 /**
- * Computes purely automatic task-based performance score and INR payout amounts
- * for a single user using their assigned tasks and the active payout configuration.
+ * Extreme Strict Automatic Performance & Credit Payout Calculator:
+ * 1. Priority-weighted completion (High=3x, Med=2x, Low=1x) with convex power curve (ratio^1.35).
+ * 2. Strict efficiency factor (0.30x..1.05x): slow execution penalized heavily; zero timer = 0.85x.
+ * 3. Consistency volume cap: 1 task <= 65%, 2 tasks <= 85%, 3+ tasks = full 100% cap.
+ * 4. Hard SLA deductions: overdue incomplete (-12 / -18 high), late completion (-8), defects (-15), strikes (-4).
  */
 function calculateMemberPerformance(user, tasks, config) {
+  const nowMs = Date.now();
   const activeTasks = (Array.isArray(tasks) ? tasks : []).filter(
     (t) => normalizeStatus(t?.status) !== 'cancelled'
   );
@@ -89,6 +102,52 @@ function calculateMemberPerformance(user, tasks, config) {
   const totalTasks = activeTasks.length;
   const completedTasks = completedTaskList.length;
   const completionRate = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0;
+
+  let totalWeight = 0;
+  let completedWeight = 0;
+  let overdueCount = 0;
+  let overduePenalty = 0;
+  let lateCompletedCount = 0;
+  let latePenalty = 0;
+  let defectCount = 0;
+  let defectPenalty = 0;
+  let overdueStrikePenalty = 0;
+
+  for (const t of activeTasks) {
+    const w = getPriorityWeight(t?.priority);
+    totalWeight += w;
+    const completed = isCompletedStatus(t?.status);
+    const dueMs = t?.dueDate ? new Date(t.dueDate).getTime() : NaN;
+    const hasDue = Number.isFinite(dueMs);
+
+    if (completed) {
+      completedWeight += w;
+      if (hasDue && t?.completedAt) {
+        const compMs = new Date(t.completedAt).getTime();
+        if (Number.isFinite(compMs) && compMs > dueMs) {
+          lateCompletedCount += 1;
+          latePenalty += 8;
+        }
+      }
+    } else if (hasDue && dueMs < nowMs) {
+      overdueCount += 1;
+      overduePenalty += String(t?.priority || '').toLowerCase() === 'high' ? 18 : 12;
+    }
+
+    if (isDefectStatus(t?.status)) {
+      defectCount += 1;
+      defectPenalty += 15;
+    }
+
+    const strikes = Math.max(0, Number(t?.inProgressOverdueNotifyCount || 0));
+    if (strikes > 0) {
+      overdueStrikePenalty += strikes * 4;
+    }
+  }
+
+  const weightedRatio = totalWeight > 0 ? completedWeight / totalWeight : 0;
+  const weightedCompletionRate = weightedRatio * 100;
+  const convexBase = Math.pow(weightedRatio, 1.35) * 100;
 
   const estimatedHoursCompleted = completedTaskList.reduce(
     (acc, t) => acc + (Number(t?.estimated_effort_hours) || 0),
@@ -101,15 +160,27 @@ function calculateMemberPerformance(user, tasks, config) {
 
   const efficiencyRatio =
     actualHoursCompleted > 0 ? estimatedHoursCompleted / actualHoursCompleted : null;
-  const efficiencyClamped =
-    efficiencyRatio == null ? null : Math.max(0, Math.min(1.5, efficiencyRatio));
 
-  const rawScore =
-    totalTasks > 0 && efficiencyClamped != null
-      ? completionRate * efficiencyClamped
-      : completionRate;
+  let strictEfficiencyFactor = 0.85;
+  if (completedTasks === 0) {
+    strictEfficiencyFactor = 0;
+  } else if (efficiencyRatio != null) {
+    if (efficiencyRatio < 1) {
+      strictEfficiencyFactor = Math.max(0.3, Math.pow(efficiencyRatio, 1.35));
+    } else {
+      strictEfficiencyFactor = 1 + Math.min(0.05, (efficiencyRatio - 1) * 0.1);
+    }
+  }
 
-  const performanceScore = Math.round(Math.max(0, Math.min(100, rawScore)));
+  let consistencyFactor = 1;
+  if (completedTasks === 0) consistencyFactor = 0;
+  else if (completedTasks === 1) consistencyFactor = 0.65;
+  else if (completedTasks === 2) consistencyFactor = 0.85;
+
+  const totalPenalties = overduePenalty + latePenalty + defectPenalty + overdueStrikePenalty;
+  const prePenaltyScore = convexBase * strictEfficiencyFactor * consistencyFactor;
+  const rawStrictScore = completedTasks === 0 ? 0 : Math.max(0, prePenaltyScore - totalPenalties);
+  const performanceScore = Math.round(Math.max(0, Math.min(100, rawStrictScore)));
 
   const safeConfig = config || {
     mode: 'percentage',
@@ -152,9 +223,9 @@ function calculateMemberPerformance(user, tasks, config) {
       performanceTierLabel = `Not Payable (<${minP}%)`;
     } else {
       isEligibleForPayout = true;
-      const baseScoreForCalc = upperBound > 100 ? rawScore : performanceScore;
+      const baseScoreForCalc = upperBound > 100 ? rawStrictScore : performanceScore;
       multiplierPercent = Math.round(Math.min(upperBound, baseScoreForCalc));
-      performanceTierLabel = `${multiplierPercent}% Direct`;
+      performanceTierLabel = `${multiplierPercent}% Strict`;
     }
   }
 
@@ -172,7 +243,14 @@ function calculateMemberPerformance(user, tasks, config) {
     totalTasks,
     completedTasks,
     completionRate: Math.round(completionRate * 10) / 10,
+    weightedCompletionRate: Math.round(weightedCompletionRate * 10) / 10,
     efficiencyRatio: efficiencyRatio == null ? null : Math.round(efficiencyRatio * 100) / 100,
+    strictEfficiencyFactor: Math.round(strictEfficiencyFactor * 100) / 100,
+    consistencyFactor,
+    overdueCount,
+    lateCompletedCount,
+    defectCount,
+    totalPenalties,
     performanceScore,
     multiplierPercent,
     isEligibleForPayout,

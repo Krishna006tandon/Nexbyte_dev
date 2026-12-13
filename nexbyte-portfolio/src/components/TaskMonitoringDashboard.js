@@ -6,8 +6,10 @@ const TaskMonitoringDashboard = () => {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
+  const [taskOriginFilter, setTaskOriginFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedUser, setSelectedUser] = useState('all');
+  const [updatingTaskId, setUpdatingTaskId] = useState(null);
 
   useEffect(() => {
     fetchMonitoringData();
@@ -17,12 +19,12 @@ const TaskMonitoringDashboard = () => {
     try {
       const token = localStorage.getItem('token');
       
-      // Fetch all tasks and users
+      // Fetch all tasks and assignable users (members, interns, admins)
       const [tasksResponse, usersResponse] = await Promise.all([
         fetch('/api/tasks', {
           headers: { 'x-auth-token': token }
         }),
-        fetch('/api/interns', {
+        fetch('/api/tasks/users', {
           headers: { 'x-auth-token': token }
         })
       ]);
@@ -30,12 +32,36 @@ const TaskMonitoringDashboard = () => {
       const tasksData = await tasksResponse.json();
       const usersData = await usersResponse.json();
       
-      setTasks(tasksData);
-      setUsers(usersData);
+      setTasks(Array.isArray(tasksData) ? tasksData : []);
+      setUsers(Array.isArray(usersData) ? usersData : []);
     } catch (err) {
       console.error('Error fetching monitoring data:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleAdminStatusChange = async (taskId, nextStatus) => {
+    try {
+      setUpdatingTaskId(taskId);
+      const token = localStorage.getItem('token');
+      const res = await fetch(`/api/tasks/${taskId}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-token': token,
+        },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const updated = await res.json();
+      if (!res.ok) {
+        throw new Error(updated.message || 'Failed to update task status');
+      }
+      setTasks((prev) => prev.map((t) => (t._id === taskId ? { ...t, ...updated } : t)));
+    } catch (err) {
+      alert(err.message || 'Failed to update task status');
+    } finally {
+      setUpdatingTaskId(null);
     }
   };
 
@@ -77,9 +103,14 @@ const TaskMonitoringDashboard = () => {
     // Filter by status
     if (filter !== 'all') {
       filtered = filtered.filter(task => {
-        const status = task.status.toLowerCase();
+        const status = (task.status || '').toLowerCase();
         return status.includes(filter.toLowerCase());
       });
+    }
+
+    // Filter by task origin (All vs Member Custom Tasks)
+    if (taskOriginFilter === 'custom') {
+      filtered = filtered.filter(task => Boolean(task.isCustomTask));
     }
 
     // Filter by user
@@ -243,6 +274,14 @@ const TaskMonitoringDashboard = () => {
           </div>
           
           <div className="filter-group">
+            <label>Task Source:</label>
+            <select value={taskOriginFilter} onChange={(e) => setTaskOriginFilter(e.target.value)}>
+              <option value="all">All Tasks</option>
+              <option value="custom">Member Custom Tasks ({tasks.filter(t => t.isCustomTask).length})</option>
+            </select>
+          </div>
+
+          <div className="filter-group">
             <label>Search:</label>
             <input
               type="text"
@@ -275,8 +314,26 @@ const TaskMonitoringDashboard = () => {
                 <tr key={task._id}>
                   <td>
                     <div className="task-info">
-                      <strong>{task.title}</strong>
-                      <small>{task.description?.substring(0, 50)}...</small>
+                      <strong>
+                        {task.title}{' '}
+                        {task.isCustomTask && (
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              marginLeft: '6px',
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              background: '#1f2023',
+                              color: '#ffffff',
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                            }}
+                          >
+                            Custom
+                          </span>
+                        )}
+                      </strong>
+                      <small>{task.description?.substring(0, 60)}...</small>
                     </div>
                   </td>
                   <td>
@@ -307,14 +364,30 @@ const TaskMonitoringDashboard = () => {
                   <td>
                     {task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'No due date'}
                   </td>
-                  <td>₹{task.reward_amount_in_INR || 0}</td>
                   <td>
-                    <button 
-                      className="action-btn"
-                      onClick={() => window.open(`/admin/task/${task._id}`, '_blank')}
-                    >
-                      View
-                    </button>
+                    {task.reward_amount_in_INR || 0} cr
+                    {task.creditsAwarded ? ' (Awarded)' : ''}
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                      {String(task.status || '').toLowerCase() !== 'completed' && (
+                        <button
+                          type="button"
+                          className="action-btn"
+                          style={{ background: '#059669' }}
+                          disabled={updatingTaskId === task._id}
+                          onClick={() => handleAdminStatusChange(task._id, 'completed')}
+                        >
+                          {updatingTaskId === task._id ? '...' : 'Approve'}
+                        </button>
+                      )}
+                      <button 
+                        className="action-btn"
+                        onClick={() => window.open(`/admin/task/${task._id}`, '_blank')}
+                      >
+                        View
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

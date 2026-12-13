@@ -45,6 +45,8 @@ const Admin = () => {
   const [clientMeetings, setClientMeetings] = useState([]);
   const [resendingClientMeetId, setResendingClientMeetId] = useState(null);
   const [sendingBillEmailFor, setSendingBillEmailFor] = useState(null);
+  const [customMemberTasks, setCustomMemberTasks] = useState([]);
+  const [updatingCustomTaskId, setUpdatingCustomTaskId] = useState(null);
   const [aboutTeamMembers, setAboutTeamMembers] = useState([]);
   const [aboutTeamLoading, setAboutTeamLoading] = useState(false);
   const [aboutTeamError, setAboutTeamError] = useState('');
@@ -556,13 +558,8 @@ const Admin = () => {
         tierLabel = `Not Payable (<${minP}%)`;
       } else {
         isEligibleForPayout = true;
-        const rawScore =
-          totalTasks > 0 && efficiencyRatio != null
-            ? completionRate * Math.max(0, Math.min(1.5, Number(efficiencyRatio)))
-            : score;
-        const baseForCalc = upper > 100 ? rawScore : score;
-        multiplierPercent = Math.round(Math.min(upper, baseForCalc));
-        tierLabel = `${multiplierPercent}% Direct`;
+        multiplierPercent = Math.round(Math.min(upper, score));
+        tierLabel = `${multiplierPercent}% Strict`;
       }
     }
 
@@ -578,9 +575,14 @@ const Admin = () => {
     return {
       score,
       completionRate,
+      weightedCompletionRate: Number(pm.weightedCompletionRate ?? completionRate),
       totalTasks,
       completedTasks,
       efficiencyRatio,
+      totalPenalties: Number(pm.totalPenalties ?? 0),
+      overdueCount: Number(pm.overdueCount ?? 0),
+      lateCompletedCount: Number(pm.lateCompletedCount ?? 0),
+      defectCount: Number(pm.defectCount ?? 0),
       multiplierPercent,
       isEligibleForPayout,
       minThresholdPercent,
@@ -921,6 +923,13 @@ const Admin = () => {
           } else {
             console.error(data.message);
           }
+          if (isTaskManagementRoute) {
+            const customRes = await fetch('/api/tasks?customOnly=true', { headers });
+            const customData = await customRes.json();
+            if (customRes.ok) {
+              setCustomMemberTasks(Array.isArray(customData) ? customData : []);
+            }
+          }
         }
 
         if (location.pathname === '/admin/billing') {
@@ -942,6 +951,59 @@ const Admin = () => {
 
   const handleTasksSaved = () => {
     setRefreshTrigger(prev => prev + 1);
+  };
+
+  const handleUpdateCustomTask = async (taskId, updates) => {
+    const token = localStorage.getItem('token');
+    setSuccessMessage('');
+    setErrorMessage('');
+    try {
+      setUpdatingCustomTaskId(taskId);
+      const res = await fetch(`/api/tasks/${taskId}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-token': token,
+        },
+        body: JSON.stringify(updates),
+      });
+      const updated = await res.json();
+      if (!res.ok) {
+        throw new Error(updated.message || 'Failed to update custom task');
+      }
+      setCustomMemberTasks((prev) => prev.map((t) => (t._id === taskId ? { ...t, ...updated } : t)));
+      setSuccessMessage(
+        updates.status === 'completed'
+          ? `Custom task approved! Credits (${updated.reward_amount_in_INR || 0} cr) awarded if not already credited.`
+          : 'Custom task updated.'
+      );
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to update custom task');
+    } finally {
+      setUpdatingCustomTaskId(null);
+    }
+  };
+
+  const handleDeleteCustomTask = async (taskId) => {
+    if (!window.confirm('Delete this member custom task?')) return;
+    const token = localStorage.getItem('token');
+    try {
+      setUpdatingCustomTaskId(taskId);
+      const res = await fetch(`/api/tasks/${taskId}`, {
+        method: 'DELETE',
+        headers: { 'x-auth-token': token },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to delete custom task');
+      }
+      setCustomMemberTasks((prev) => prev.filter((t) => t._id !== taskId));
+      setSuccessMessage('Custom task deleted.');
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to delete custom task');
+    } finally {
+      setUpdatingCustomTaskId(null);
+    }
   };
 
   const handleAddMember = async (e) => {
@@ -3126,11 +3188,16 @@ const Admin = () => {
                           <span style={{ fontSize: '0.75rem', color: '#9ca3af' }}>({summary.tierLabel})</span>
                         </div>
                         <div style={{ fontSize: '0.76rem', color: '#9ca3af' }}>
-                          {summary.completedTasks}/{summary.totalTasks} tasks ({summary.completionRate}%)
+                          {summary.completedTasks}/{summary.totalTasks} tasks (Wt: {summary.weightedCompletionRate}%)
                         </div>
                         {summary.efficiencyRatio != null && (
                           <div style={{ fontSize: '0.74rem', color: '#9ca3af' }}>
                             Efficiency: {summary.efficiencyRatio}x
+                          </div>
+                        )}
+                        {summary.totalPenalties > 0 && (
+                          <div style={{ fontSize: '0.74rem', color: '#ef4444' }}>
+                            Penalties: -{summary.totalPenalties} pts
                           </div>
                         )}
                       </td>
@@ -4320,6 +4387,129 @@ const Admin = () => {
                         </div>
                       ))}
                     </div>
+                  </div>
+
+                  <div style={{ marginTop: '28px' }}>
+                    <h3>Member Custom Tasks ({customMemberTasks.length})</h3>
+                    <p style={{ fontSize: '0.86rem', color: '#6b7280', marginBottom: '12px' }}>
+                      Custom tasks submitted by members with requested credits. Credits are awarded automatically only when Admin marks a task Completed.
+                    </p>
+                    {successMessage && <p className="resource-message success">{successMessage}</p>}
+                    {errorMessage && <p className="resource-message error">{errorMessage}</p>}
+                    {customMemberTasks.length === 0 ? (
+                      <p>No member custom tasks submitted yet.</p>
+                    ) : (
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Member</th>
+                            <th>Custom Task</th>
+                            <th>Priority</th>
+                            <th>Credits</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {customMemberTasks.map((ct) => {
+                            const memberEmail = ct.assignedTo?.email || ct.createdBy?.email || 'Member';
+                            const isCompleted = String(ct.status || '').toLowerCase() === 'completed';
+                            return (
+                              <tr key={ct._id}>
+                                <td>
+                                  <div>{memberEmail}</div>
+                                  {ct.project?.projectName && (
+                                    <div style={{ fontSize: '0.75rem', color: '#6b7280' }}>
+                                      Project: {ct.project.projectName}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <strong>{ct.title}</strong>
+                                  <div style={{ fontSize: '0.8rem', color: '#6b7280', maxWidth: '320px' }}>
+                                    {ct.description}
+                                  </div>
+                                  {ct.prUrl && (
+                                    <div style={{ fontSize: '0.75rem', marginTop: '4px' }}>
+                                      <a href={ct.prUrl} target="_blank" rel="noreferrer">PR/Repo ↗</a>
+                                    </div>
+                                  )}
+                                  {ct.demoUrl && (
+                                    <div style={{ fontSize: '0.75rem' }}>
+                                      <a href={ct.demoUrl} target="_blank" rel="noreferrer">Demo ↗</a>
+                                    </div>
+                                  )}
+                                </td>
+                                <td>{ct.priority || 'medium'}</td>
+                                <td>
+                                  <strong>{Number(ct.reward_amount_in_INR || 0).toLocaleString('en-IN')} cr</strong>
+                                  <div style={{ fontSize: '0.75rem', color: ct.creditsAwarded ? '#059669' : '#d97706' }}>
+                                    {ct.creditsAwarded ? 'Credited ✓' : 'Not credited yet'}
+                                  </div>
+                                </td>
+                                <td>
+                                  <select
+                                    value={ct.status || 'pending'}
+                                    disabled={updatingCustomTaskId === ct._id}
+                                    onChange={(e) => handleUpdateCustomTask(ct._id, { status: e.target.value })}
+                                  >
+                                    <option value="pending">Pending</option>
+                                    <option value="in-progress">In Progress</option>
+                                    <option value="review">Under Review</option>
+                                    <option value="testing">Testing</option>
+                                    <option value="completed">Completed (Award Credits)</option>
+                                    <option value="on-hold">On Hold</option>
+                                    <option value="cancelled">Cancelled</option>
+                                  </select>
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                    {!isCompleted && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary"
+                                        disabled={updatingCustomTaskId === ct._id}
+                                        onClick={() => handleUpdateCustomTask(ct._id, { status: 'completed' })}
+                                      >
+                                        {updatingCustomTaskId === ct._id ? '...' : 'Approve & Award'}
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary"
+                                      disabled={updatingCustomTaskId === ct._id}
+                                      onClick={() => {
+                                        const val = window.prompt('Update credits for this task:', String(ct.reward_amount_in_INR ?? 0));
+                                        if (val !== null && val.trim() !== '' && Number.isFinite(Number(val))) {
+                                          handleUpdateCustomTask(ct._id, { reward_amount_in_INR: Number(val) });
+                                        }
+                                      }}
+                                    >
+                                      Edit Credits
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-info"
+                                      onClick={() => window.open(`/admin/task/${ct._id}`, '_blank')}
+                                    >
+                                      View
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-danger"
+                                      disabled={updatingCustomTaskId === ct._id}
+                                      onClick={() => handleDeleteCustomTask(ct._id)}
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
                 </div>
               )}

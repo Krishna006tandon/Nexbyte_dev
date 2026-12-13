@@ -2189,7 +2189,7 @@ app.get('/api/users', auth, admin, async (req, res) => {
     const [users, allTasks, payoutConfig] = await Promise.all([
       User.find().select('-password').lean(),
       Task.find()
-        .select('assignedTo status estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
+        .select('assignedTo status priority dueDate completedAt inProgressOverdueNotifyCount estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
         .lean(),
       getOrCreatePayoutConfig(),
     ]);
@@ -2395,7 +2395,7 @@ app.get('/api/profile', auth, async (req, res) => {
 
     const [userTasks, payoutConfig] = await Promise.all([
       Task.find({ assignedTo: user._id })
-        .select('assignedTo status estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
+        .select('assignedTo status priority dueDate completedAt inProgressOverdueNotifyCount estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
         .lean(),
       getOrCreatePayoutConfig(),
     ]);
@@ -4649,8 +4649,10 @@ app.get('/api/tasks', auth, async (req, res) => {
     try {
         let query;
         if (req.user.role === 'admin') {
-            const { clientId } = req.query;
-            query = clientId ? { client: clientId } : {};
+            const { clientId, customOnly } = req.query;
+            query = {};
+            if (clientId) query.client = clientId;
+            if (customOnly === 'true' || customOnly === '1') query.isCustomTask = true;
         } else if (req.user.role === 'intern') {
             const internUser = await User.findById(req.user.id).select('role offerStatus internFeeStatus internOnboardingStatus');
             if (!isInternPanelUnlocked(internUser)) {
@@ -4665,8 +4667,10 @@ app.get('/api/tasks', auth, async (req, res) => {
         }
 
         const tasks = await Task.find(query)
-            .populate('assignedTo', 'firstName lastName email')
+            .populate('assignedTo', 'firstName lastName email role')
+            .populate('createdBy', 'firstName lastName email role')
             .populate('client', 'clientName email')
+            .populate('project', 'projectName')
             .sort({ createdAt: -1 });
         res.json(tasks);
     } catch (err) {
@@ -7448,7 +7452,7 @@ app.post('/api/admin/users/:userId/credits', auth, admin, async (req, res) => {
 
     const [userTasks, payoutConfig] = await Promise.all([
       Task.find({ assignedTo: user._id })
-        .select('assignedTo status estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
+        .select('assignedTo status priority dueDate completedAt inProgressOverdueNotifyCount estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
         .lean(),
       getOrCreatePayoutConfig(),
     ]);
