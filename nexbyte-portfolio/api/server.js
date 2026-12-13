@@ -3454,36 +3454,45 @@ app.post('/api/bills', auth, admin, uploadDocument.single('invoiceFile'), async 
 
     await newBill.save();
 
+    const deferEmail = req.body.deferEmail === true || req.body.deferEmail === 'true';
     const projectName = await resolveBillProjectName(newBill, clientData);
-    const attachments = await buildInvoiceEmailAttachments({
-      bill: newBill,
-      clientData,
-      projectName,
-      uploadedFile: req.file,
-    });
+    let attachments = [];
+    let mailResult = { success: false, deferred: deferEmail };
 
-    const mailResult = await sendMailSafe(
-      {
-        from: getFromAddress('NexByte'),
-        to: clientData.email,
-        subject: `Invoice Generated - ${projectName}`,
-        html: buildBillEmailHtml({
-          greetingName: clientData.contactPerson || clientData.clientName,
-          introText: 'A new invoice has been generated for your project.',
-          bill: newBill,
-          projectName,
-        }),
-        attachments,
-      },
-      'bill-created-client'
-    );
+    if (!deferEmail) {
+      attachments = await buildInvoiceEmailAttachments({
+        bill: newBill,
+        clientData,
+        projectName,
+        uploadedFile: req.file,
+      });
 
-    const populatedBill = await Bill.findById(newBill._id).populate('client', 'clientName projectName totalBudget');
+      mailResult = await sendMailSafe(
+        {
+          from: getFromAddress('NexByte'),
+          to: clientData.email,
+          subject: `Invoice Generated - ${projectName}`,
+          html: buildBillEmailHtml({
+            greetingName: clientData.contactPerson || clientData.clientName,
+            introText: 'A new invoice has been generated for your project.',
+            bill: newBill,
+            projectName,
+          }),
+          attachments,
+        },
+        'bill-created-client'
+      );
+    }
+
+    const populatedBill = await Bill.findById(newBill._id)
+      .populate('client', 'clientName projectName totalBudget')
+      .populate('project', 'projectName');
     res.json({
       ...populatedBill.toObject(),
-      emailSent: mailResult.success,
+      emailSent: deferEmail ? null : mailResult.success,
+      emailDeferred: deferEmail,
       attachmentCount: attachments.length,
-      ...(mailResult.success ? {} : { emailError: mailResult.error }),
+      ...(mailResult.success || deferEmail ? {} : { emailError: mailResult.error }),
     });
   } catch (err) {
     console.error(err.message);
@@ -3492,9 +3501,9 @@ app.post('/api/bills', auth, admin, uploadDocument.single('invoiceFile'), async 
 });
 
 // @route   POST api/bills/:billId/send-email
-// @desc    Send / resend invoice email with attached PDF to the client
+// @desc    Send / resend invoice email with attached PDF (prefers exact browser-rendered PDF if uploaded)
 // @access  Private (admin)
-app.post('/api/bills/:billId/send-email', auth, admin, async (req, res) => {
+app.post('/api/bills/:billId/send-email', auth, admin, uploadDocument.single('invoiceFile'), async (req, res) => {
   try {
     const bill = await Bill.findById(req.params.billId);
     if (!bill) {
@@ -3508,22 +3517,45 @@ app.post('/api/bills/:billId/send-email', auth, admin, async (req, res) => {
       return res.status(400).json({ message: 'Client email address is missing' });
     }
 
+    if (req.file && req.file.buffer && process.env.BLOB_READ_WRITE_TOKEN) {
+      try {
+        const { put } = require('@vercel/blob');
+        const filename = `bill_invoice_${bill._id}_${crypto.randomUUID()}.pdf`;
+        const blob = await put(filename, req.file.buffer, {
+          access: 'public',
+          token: process.env.BLOB_READ_WRITE_TOKEN,
+        });
+        bill.invoiceFile = blob.url;
+        await bill.save();
+      } catch (blobErr) {
+        console.warn('Could not persist rendered invoice PDF to Vercel Blob:', blobErr.message);
+      }
+    }
+
     const projectName = await resolveBillProjectName(bill, clientData);
-    const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
+    const attachments = await buildInvoiceEmailAttachments({
+      bill,
+      clientData,
+      projectName,
+      uploadedFile: req.file,
+    });
 
     const recipients = [clientData.email, clientData.alternateEmail]
       .map((e) => String(e || '').trim())
       .filter((e, idx, arr) => e && arr.indexOf(e) === idx);
+
+    const customSubject = String(req.body?.subject || '').trim();
+    const customIntro = String(req.body?.introText || '').trim();
 
     const mailResult = await sendMailSafe(
       {
         from: getFromAddress('NexByte'),
         to: recipients[0],
         ...(recipients.length > 1 ? { cc: recipients.slice(1).join(', ') } : {}),
-        subject: `Invoice (${bill.status || 'Unpaid'}) - ${projectName}`,
+        subject: customSubject || `Invoice (${bill.status || 'Unpaid'}) - ${projectName}`,
         html: buildBillEmailHtml({
           greetingName: clientData.contactPerson || clientData.clientName,
-          introText: 'Please find your official invoice PDF attached below.',
+          introText: customIntro || 'Please find your official invoice PDF attached below.',
           bill,
           projectName,
         }),
@@ -3542,6 +3574,8 @@ app.post('/api/bills/:billId/send-email', auth, admin, async (req, res) => {
     res.json({
       message: `Invoice email with PDF sent to ${recipients.join(', ')}`,
       attachmentCount: attachments.length,
+      usedClientRenderedPdf: Boolean(req.file && req.file.buffer),
+      invoiceFile: bill.invoiceFile || undefined,
       messageId: mailResult.messageId,
     });
   } catch (err) {
@@ -3630,7 +3664,7 @@ app.get('/api/bills', auth, admin, async (req, res) => {
 // @desc    Update a bill
 // @access  Private (admin)
 app.put('/api/bills/:billId', auth, admin, async (req, res) => {
-  const { status, paidAmount, currentPaid } = req.body;
+  const { status, paidAmount, currentPaid, deferEmail } = req.body;
 
   try {
     const bill = await Bill.findById(req.params.billId);
@@ -3662,7 +3696,8 @@ app.put('/api/bills/:billId', auth, admin, async (req, res) => {
 
     await bill.save();
 
-    if (bill.status === 'Paid' || Number(bill.currentPaid || 0) > 0) {
+    const shouldDeferEmail = deferEmail === true || deferEmail === 'true';
+    if (!shouldDeferEmail && (bill.status === 'Paid' || Number(bill.currentPaid || 0) > 0)) {
       const clientData = await Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress');
       if (clientData?.email) {
         const projectName = await resolveBillProjectName(bill, clientData);
@@ -3900,7 +3935,7 @@ app.put('/api/bills/:billId/confirm', auth, client, async (req, res) => {
 // @desc    Approve a pending payment
 // @access  Private (admin)
 app.put('/api/bills/:billId/approve-payment', auth, admin, async (req, res) => {
-  const { paymentId } = req.body;
+  const { paymentId, deferEmail } = req.body;
 
   if (!paymentId) {
     return res.status(400).json({ message: 'Payment ID is required' });
@@ -3930,8 +3965,9 @@ app.put('/api/bills/:billId/approve-payment', auth, admin, async (req, res) => {
 
     await bill.save();
 
+    const shouldDeferEmail = deferEmail === true || deferEmail === 'true';
     const clientData = await Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress');
-    if (clientData?.email) {
+    if (!shouldDeferEmail && clientData?.email) {
       const projectName = await resolveBillProjectName(bill, clientData);
       const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
       await sendMailSafe(
@@ -3951,7 +3987,9 @@ app.put('/api/bills/:billId/approve-payment', auth, admin, async (req, res) => {
       );
     }
 
-    const foundBill = await Bill.findById(bill._id).populate('client', 'clientName projectName totalBudget');
+    const foundBill = await Bill.findById(bill._id)
+      .populate('client', 'clientName projectName totalBudget')
+      .populate('project', 'projectName');
     res.json(foundBill);
   } catch (err) {
     console.error('Error in approve-payment route:', err);
@@ -3963,7 +4001,7 @@ app.put('/api/bills/:billId/approve-payment', auth, admin, async (req, res) => {
 // @desc    Reject a pending payment
 // @access  Private (admin)
 app.put('/api/bills/:billId/reject-payment', auth, admin, async (req, res) => {
-    const { paymentId } = req.body;
+    const { paymentId, deferEmail } = req.body;
 
     if (!paymentId) {
         return res.status(400).json({ message: 'Payment ID is required' });

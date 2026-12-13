@@ -1550,9 +1550,111 @@ const Admin = () => {
     }
   };
 
+  const resolveBillContext = (bill, clientOverride = null, projectOverrideName = '') => {
+    const clientData =
+      clientOverride ||
+      clients.find((c) => c._id === (bill?.client?._id || bill?.client)) ||
+      (typeof bill?.client === 'object' ? bill.client : null);
+    const projectDetails = bill?.project
+      ? projects.find((p) => p._id === (bill.project._id || bill.project))
+      : null;
+    const projectName =
+      projectOverrideName ||
+      bill?.project?.projectName ||
+      projectDetails?.projectName ||
+      clientData?.projectName ||
+      'Nexbyte Core Project';
+    return { clientData, projectName };
+  };
+
+  const buildBillPdfBlob = async ({ bill, clientData, projectName, items }) => {
+    if (typeof window === 'undefined' || typeof window.html2pdf !== 'function') {
+      return null;
+    }
+    const invoiceContent = buildCenteredBrandCrestInvoiceHtml({
+      bill,
+      client: clientData,
+      projectName,
+      items: items || bill?.items,
+    });
+    const element = document.createElement('div');
+    element.innerHTML = invoiceContent;
+    const opt = {
+      margin: 0,
+      filename: `invoice_${bill._id}.pdf`,
+      image: { type: 'jpeg', quality: 0.98 },
+      html2canvas: { scale: 2, backgroundColor: '#ffffff' },
+      jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' },
+    };
+    return window.html2pdf().from(element).set(opt).outputPdf('blob');
+  };
+
+  const triggerBlobDownload = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const emailBillWithRenderedPdf = async ({
+    bill,
+    clientData,
+    projectName,
+    items,
+    subject,
+    introText,
+    downloadCopy = false,
+  }) => {
+    const token = localStorage.getItem('token');
+    const resolved =
+      clientData && projectName
+        ? { clientData, projectName }
+        : resolveBillContext(bill, clientData, projectName);
+
+    let pdfBlob = null;
+    try {
+      pdfBlob = await buildBillPdfBlob({
+        bill,
+        clientData: resolved.clientData,
+        projectName: resolved.projectName,
+        items: items || bill?.items,
+      });
+    } catch (pdfErr) {
+      console.warn('Browser html2pdf generation failed, server fallback will attach PDF:', pdfErr);
+    }
+
+    if (downloadCopy && pdfBlob) {
+      triggerBlobDownload(pdfBlob, `invoice_${bill._id}.pdf`);
+    }
+
+    const formData = new FormData();
+    if (subject) formData.append('subject', subject);
+    if (introText) formData.append('introText', introText);
+    if (pdfBlob) {
+      formData.append('invoiceFile', pdfBlob, `invoice_${bill._id}.pdf`);
+    }
+
+    const res = await fetch(`/api/bills/${bill._id}/send-email`, {
+      method: 'POST',
+      headers: { 'x-auth-token': token },
+      body: formData,
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.message || 'Failed to send invoice email');
+    }
+    return data;
+  };
+
   const handleAddBill = async (e) => {
     e.preventDefault();
     const token = localStorage.getItem('token');
+    setSuccessMessage('');
+    setErrorMessage('');
     try {
       const formData = new FormData();
       formData.append('client', billData.client);
@@ -1563,6 +1665,8 @@ const Admin = () => {
       formData.append('status', billData.status);
       if (billInvoiceFile) {
         formData.append('invoiceFile', billInvoiceFile);
+      } else {
+        formData.append('deferEmail', 'true');
       }
 
       const res = await fetch('/api/bills', {
@@ -1574,6 +1678,28 @@ const Admin = () => {
       });
       const data = await res.json();
       if (res.ok) {
+        if (!billInvoiceFile) {
+          try {
+            const { clientData, projectName } = resolveBillContext(data);
+            await emailBillWithRenderedPdf({
+              bill: data,
+              clientData,
+              projectName,
+              subject: `Invoice Generated - ${projectName}`,
+              introText: 'A new invoice has been generated for your project.',
+            });
+            setSuccessMessage('Bill added & exact invoice PDF emailed to client.');
+          } catch (mailErr) {
+            setErrorMessage(`Bill saved, but email failed: ${mailErr.message}`);
+          }
+        } else if (data.emailSent === false && data.emailError) {
+          setErrorMessage(`Bill saved, but email failed: ${data.emailError}`);
+        } else {
+          setSuccessMessage(
+            `Bill added! Invoice (${data.attachmentCount ?? 1} attachment) emailed to client.`
+          );
+        }
+
         setBills([...bills, data]);
         setBillData({
           client: '',
@@ -1584,13 +1710,6 @@ const Admin = () => {
           status: 'Unpaid',
         });
         setBillInvoiceFile(null);
-        if (data.emailSent === false && data.emailError) {
-          setErrorMessage(`Bill saved, but email failed: ${data.emailError}`);
-        } else {
-          setSuccessMessage(
-            `Bill added! Invoice PDF (${data.attachmentCount ?? 1} attachment) emailed to client.`
-          );
-        }
         const fetchRes = await fetch('/api/bills', {
           headers: { 'x-auth-token': token },
         });
@@ -1604,6 +1723,7 @@ const Admin = () => {
       }
     } catch (err) {
       console.error(err);
+      setErrorMessage(err.message || 'Failed to add bill');
     }
   };
 
@@ -1903,21 +2023,18 @@ const Admin = () => {
     }
   };
 
-  const handleSendBillEmail = async (billId) => {
-    const token = localStorage.getItem('token');
+  const handleSendBillEmail = async (bill) => {
     setSuccessMessage('');
     setErrorMessage('');
     try {
-      setSendingBillEmailFor(billId);
-      const res = await fetch(`/api/bills/${billId}/send-email`, {
-        method: 'POST',
-        headers: { 'x-auth-token': token },
+      setSendingBillEmailFor(bill._id);
+      const { clientData, projectName } = resolveBillContext(bill);
+      const data = await emailBillWithRenderedPdf({
+        bill,
+        clientData,
+        projectName,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.message || 'Failed to send invoice email');
-      }
-      setSuccessMessage(data.message || 'Invoice email with PDF sent to client.');
+      setSuccessMessage(data.message || 'Exact invoice PDF sent to client.');
     } catch (err) {
       setErrorMessage(err.message || 'Failed to send invoice email');
     } finally {
@@ -1935,11 +2052,25 @@ const Admin = () => {
             'Content-Type': 'application/json',
             'x-auth-token': token,
           },
-          body: JSON.stringify({ status: 'Paid' }),
+          body: JSON.stringify({ status: 'Paid', deferEmail: true }),
         }
       );
       const data = await res.json();
       if (res.ok) {
+        try {
+          const { clientData, projectName } = resolveBillContext(data);
+          if (clientData?.email) {
+            await emailBillWithRenderedPdf({
+              bill: data,
+              clientData,
+              projectName,
+              subject: `Updated Invoice (Paid) - ${projectName}`,
+              introText: 'Your invoice status has been updated to <strong>Paid</strong>.',
+            });
+          }
+        } catch (mailErr) {
+          console.warn('Could not email Paid invoice:', mailErr);
+        }
         const fetchRes = await fetch('/api/bills', {
           headers: { 'x-auth-token': token },
         });
@@ -1994,40 +2125,25 @@ const Admin = () => {
     return date.toLocaleDateString();
   };
 
-  const handleDownloadBill = (bill) => {
+  const handleDownloadBill = async (bill) => {
     if (!bill.client) {
       alert('Client data is not available for this bill.');
       return;
     }
-    const clientData = clients.find(c => c._id === (bill.client._id || bill.client));
-
+    const { clientData, projectName } = resolveBillContext(bill);
     if (!clientData) {
       alert('Full client data not found for this bill.');
       return;
     }
-
-    const projectDetails = bill.project ? projects.find(p => p._id === (bill.project._id || bill.project)) : null;
-    const projectName = bill.project?.projectName || projectDetails?.projectName || clientData?.projectName || 'Nexbyte Core Project';
-
-    const invoiceContent = buildCenteredBrandCrestInvoiceHtml({
+    const pdfBlob = await buildBillPdfBlob({
       bill,
-      client: clientData,
+      clientData,
       projectName,
       items: bill.items,
     });
-
-    const element = document.createElement('div');
-    element.innerHTML = invoiceContent;
-
-    const opt = {
-      margin:       0,
-      filename:     `invoice_${bill._id}.pdf`,
-      image:        { type: 'jpeg', quality: 0.98 },
-      html2canvas:  { scale: 2, backgroundColor: '#ffffff' },
-      jsPDF:        { unit: 'in', format: 'letter', orientation: 'portrait' }
-    };
-
-    window.html2pdf().from(element).set(opt).save();
+    if (pdfBlob) {
+      triggerBlobDownload(pdfBlob, `invoice_${bill._id}.pdf`);
+    }
   };
 
   const handleApprovePayment = async (billId, paymentId) => {
@@ -2039,11 +2155,25 @@ const Admin = () => {
           'Content-Type': 'application/json',
           'x-auth-token': token,
         },
-        body: JSON.stringify({ paymentId }),
+        body: JSON.stringify({ paymentId, deferEmail: true }),
       });
       const updatedBill = await res.json();
       if (res.ok) {
         setBills(bills.map(b => b._id === billId ? updatedBill : b));
+        try {
+          const { clientData, projectName } = resolveBillContext(updatedBill);
+          if (clientData?.email) {
+            await emailBillWithRenderedPdf({
+              bill: updatedBill,
+              clientData,
+              projectName,
+              subject: `Payment Approved & Updated Invoice - ${projectName}`,
+              introText: 'Your payment has been verified and approved.',
+            });
+          }
+        } catch (mailErr) {
+          console.warn('Could not email approved invoice:', mailErr);
+        }
       } else {
         throw new Error(updatedBill.message || 'Failed to approve payment');
       }
@@ -2282,7 +2412,8 @@ const Admin = () => {
         status: invoiceGenData.status,
         description: combinedDescription,
         items: normalizedItems,
-        otherDetails: invoiceGenData.otherDetails
+        otherDetails: invoiceGenData.otherDetails,
+        deferEmail: true,
       };
 
       const res = await fetch('/api/bills', {
@@ -2299,38 +2430,27 @@ const Admin = () => {
         throw new Error(savedBill.message || 'Failed to save bill');
       }
 
-      if (savedBill.emailSent === false && savedBill.emailError) {
-        setErrorMessage(`Invoice saved, but email failed: ${savedBill.emailError}`);
-        setSuccessMessage('Invoice saved, generating PDF...');
-      } else {
-        setSuccessMessage(
-          `Invoice saved, PDF (${savedBill.attachmentCount ?? 1} attachment) emailed to client, and downloading copy...`
-        );
-      }
-
       const clientDetails = clients.find(c => c._id === invoiceGenData.client);
       const projectDetails = projects.find(p => p._id === invoiceGenData.project);
       const projectName = projectDetails?.projectName || clientDetails?.projectName || 'Nexbyte Core Project';
 
-      const invoiceContent = buildCenteredBrandCrestInvoiceHtml({
-        bill: savedBill,
-        client: clientDetails,
-        projectName,
-        items: normalizedItems,
-      });
-
-      const element = document.createElement('div');
-      element.innerHTML = invoiceContent;
-
-      const opt = {
-        margin:       0,
-        filename:     `invoice_${savedBill._id}.pdf`,
-        image:        { type: 'jpeg', quality: 0.98 },
-        html2canvas:  { scale: 2, backgroundColor: '#ffffff' },
-        jsPDF:        { unit: 'in', format: 'letter', orientation: 'portrait' }
-      };
-
-      window.html2pdf().from(element).set(opt).save();
+      setSuccessMessage('Invoice saved, downloading & emailing exact PDF...');
+      try {
+        const mailResp = await emailBillWithRenderedPdf({
+          bill: savedBill,
+          clientData: clientDetails,
+          projectName,
+          items: normalizedItems,
+          subject: `Invoice Generated - ${projectName}`,
+          introText: 'A new invoice has been generated for your project.',
+          downloadCopy: true,
+        });
+        setSuccessMessage(
+          mailResp.message || 'Exact invoice PDF downloaded and emailed to client!'
+        );
+      } catch (mailErr) {
+        setErrorMessage(`Invoice saved & downloaded, but email failed: ${mailErr.message}`);
+      }
 
       setTimeout(() => setSuccessMessage(''), 5000);
       
@@ -3518,7 +3638,7 @@ const Admin = () => {
                                     <button onClick={() => handleDownloadBill(bill)} className="btn btn-info">Download</button>
                                     <button
                                       type="button"
-                                      onClick={() => handleSendBillEmail(bill._id)}
+                                      onClick={() => handleSendBillEmail(bill)}
                                       className="btn btn-secondary"
                                       disabled={sendingBillEmailFor === bill._id}
                                     >

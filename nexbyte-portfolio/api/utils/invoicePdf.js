@@ -227,9 +227,9 @@ async function generateInvoicePdfBuffer({ bill, client, projectName, items }) {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 10000 });
     const pdfUint8 = await page.pdf({
-      format: 'A4',
+      format: 'letter',
       printBackground: true,
-      margin: { top: '8mm', right: '8mm', bottom: '8mm', left: '8mm' },
+      margin: { top: '0mm', right: '0mm', bottom: '0mm', left: '0mm' },
     });
     const buffer = Buffer.from(pdfUint8);
     if (buffer.length > 0) return buffer;
