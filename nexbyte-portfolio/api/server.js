@@ -68,8 +68,8 @@ app.use(helmet({
     },
   },
 }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 app.use(cookieParser());
 
 // Mount API routes
@@ -3517,11 +3517,25 @@ app.post('/api/bills/:billId/send-email', auth, admin, uploadDocument.single('in
       return res.status(400).json({ message: 'Client email address is missing' });
     }
 
-    if (req.file && req.file.buffer && process.env.BLOB_READ_WRITE_TOKEN) {
+    const rawBase64 = String(req.body?.invoicePdfBase64 || '').trim();
+    let effectiveUploadedFile = req.file;
+    if (!effectiveUploadedFile && rawBase64) {
+      const cleaned = rawBase64.replace(/^data:application\/pdf[^,]*;base64,/i, '');
+      const decodedBuf = Buffer.from(cleaned, 'base64');
+      if (decodedBuf.length > 100) {
+        effectiveUploadedFile = {
+          originalname: `invoice_${bill._id}.pdf`,
+          mimetype: 'application/pdf',
+          buffer: decodedBuf,
+        };
+      }
+    }
+
+    if (effectiveUploadedFile && effectiveUploadedFile.buffer && process.env.BLOB_READ_WRITE_TOKEN) {
       try {
         const { put } = require('@vercel/blob');
         const filename = `bill_invoice_${bill._id}_${crypto.randomUUID()}.pdf`;
-        const blob = await put(filename, req.file.buffer, {
+        const blob = await put(filename, effectiveUploadedFile.buffer, {
           access: 'public',
           token: process.env.BLOB_READ_WRITE_TOKEN,
         });
@@ -3537,7 +3551,7 @@ app.post('/api/bills/:billId/send-email', auth, admin, uploadDocument.single('in
       bill,
       clientData,
       projectName,
-      uploadedFile: req.file,
+      uploadedFile: effectiveUploadedFile,
     });
 
     const recipients = [clientData.email, clientData.alternateEmail]
@@ -3574,7 +3588,7 @@ app.post('/api/bills/:billId/send-email', auth, admin, uploadDocument.single('in
     res.json({
       message: `Invoice email with PDF sent to ${recipients.join(', ')}`,
       attachmentCount: attachments.length,
-      usedClientRenderedPdf: Boolean(req.file && req.file.buffer),
+      usedClientRenderedPdf: Boolean(effectiveUploadedFile && effectiveUploadedFile.buffer),
       invoiceFile: bill.invoiceFile || undefined,
       messageId: mailResult.messageId,
     });

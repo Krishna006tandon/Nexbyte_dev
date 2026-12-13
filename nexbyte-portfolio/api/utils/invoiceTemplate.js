@@ -227,4 +227,5 @@ function buildCenteredBrandCrestInvoiceHtml({ bill = {}, client = {}, projectNam
 module.exports = {
   buildCenteredBrandCrestInvoiceHtml,
   formatINR,
+  LOGO_DATA_URI,
 };

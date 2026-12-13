@@ -1582,12 +1582,21 @@ const Admin = () => {
     const opt = {
       margin: 0,
       filename: `invoice_${bill._id}.pdf`,
-      image: { type: 'jpeg', quality: 0.98 },
+      image: { type: 'jpeg', quality: 0.94 },
       html2canvas: { scale: 2, backgroundColor: '#ffffff' },
       jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' },
     };
-    return window.html2pdf().from(element).set(opt).outputPdf('blob');
+    const worker = window.html2pdf().from(element).set(opt);
+    return worker.outputPdf('blob');
   };
+
+  const blobToBase64 = (blob) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to encode invoice PDF'));
+      reader.readAsDataURL(blob);
+    });
 
   const triggerBlobDownload = (blob, filename) => {
     const url = URL.createObjectURL(blob);
@@ -1616,6 +1625,7 @@ const Admin = () => {
         : resolveBillContext(bill, clientData, projectName);
 
     let pdfBlob = null;
+    let invoicePdfBase64 = '';
     try {
       pdfBlob = await buildBillPdfBlob({
         bill,
@@ -1623,6 +1633,9 @@ const Admin = () => {
         projectName: resolved.projectName,
         items: items || bill?.items,
       });
+      if (pdfBlob) {
+        invoicePdfBase64 = await blobToBase64(pdfBlob);
+      }
     } catch (pdfErr) {
       console.warn('Browser html2pdf generation failed, server fallback will attach PDF:', pdfErr);
     }
@@ -1631,17 +1644,17 @@ const Admin = () => {
       triggerBlobDownload(pdfBlob, `invoice_${bill._id}.pdf`);
     }
 
-    const formData = new FormData();
-    if (subject) formData.append('subject', subject);
-    if (introText) formData.append('introText', introText);
-    if (pdfBlob) {
-      formData.append('invoiceFile', pdfBlob, `invoice_${bill._id}.pdf`);
-    }
-
     const res = await fetch(`/api/bills/${bill._id}/send-email`, {
       method: 'POST',
-      headers: { 'x-auth-token': token },
-      body: formData,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-auth-token': token,
+      },
+      body: JSON.stringify({
+        ...(subject ? { subject } : {}),
+        ...(introText ? { introText } : {}),
+        ...(invoicePdfBase64 ? { invoicePdfBase64 } : {}),
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
