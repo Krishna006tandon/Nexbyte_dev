@@ -95,13 +95,30 @@ function computeProgressStats(taskList) {
   };
 }
 
+function isActivelyTimedTask(task) {
+  const st = String(task?.status || '').trim().toLowerCase();
+  return st === 'in-progress' || st === 'in progress';
+}
+
+function getLiveTaskSeconds(task, nowMs = Date.now()) {
+  const base = Math.max(0, Number(task?.totalActiveSeconds || 0));
+  if (!isActivelyTimedTask(task)) return base;
+  const since = task?.lastStatusChangedAt || task?.startedAt;
+  if (!since) return base;
+  const sinceMs = new Date(since).getTime();
+  if (Number.isNaN(sinceMs)) return base;
+  return base + Math.max(0, Math.floor((nowMs - sinceMs) / 1000));
+}
+
 function formatDuration(seconds) {
-  const total = Math.max(0, Number(seconds || 0));
+  const total = Math.max(0, Math.floor(Number(seconds || 0)));
   if (total === 0) return '0m';
   const hrs = Math.floor(total / 3600);
   const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
   if (hrs > 0) return `${hrs}h ${mins}m`;
-  return `${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
 }
 
 function getStatusColor(status) {
@@ -142,6 +159,15 @@ const Member = () => {
   const [feedback, setFeedback] = useState(null);
   const [activeSection, setActiveSection] = useState('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const hasRunning = tasks.some((t) => isActivelyTimedTask(t));
+    if (!hasRunning) return undefined;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [tasks]);
 
   // Task filters
   const [taskSearch, setTaskSearch] = useState('');
@@ -866,7 +892,15 @@ const Member = () => {
                             {task.dueDate ? new Date(task.dueDate).toLocaleDateString('en-IN') : 'Not set'}
                           </p>
                           <p><strong>Effort:</strong> {task.estimated_effort_hours || 0}h</p>
-                          <p><strong>Active Time:</strong> {formatDuration(task.totalActiveSeconds)}</p>
+                          <p>
+                            <strong>Active Time:</strong>{' '}
+                            {formatDuration(getLiveTaskSeconds(task, nowMs))}
+                            {isActivelyTimedTask(task) && (
+                              <span style={{ color: '#0284c7', fontSize: '0.78rem', marginLeft: '6px' }}>
+                                (Running)
+                              </span>
+                            )}
+                          </p>
                           <p><strong>Reward:</strong> ₹{Number(task.reward_amount_in_INR || 0).toLocaleString('en-IN')}</p>
                         </div>
 

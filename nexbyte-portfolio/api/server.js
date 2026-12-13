@@ -1465,7 +1465,7 @@ async function notifyOverdueInProgressTasks({ now = new Date(), dryRun = false }
   const normalizeStatus = (s) => String(s || '').trim().toLowerCase();
   const isInProgress = (s) => {
     const st = normalizeStatus(s);
-    return st === 'in-progress' || st === 'in progress' || st === 'review' || st === 'testing' || st === 'under review';
+    return st === 'in-progress' || st === 'in progress';
   };
   const isCompleted = (s) => {
     const st = normalizeStatus(s);
@@ -4564,7 +4564,7 @@ app.post('/api/save-tasks', auth, admin, async (req, res) => {
 const normalizeTaskStatus = (s) => String(s || '').trim().toLowerCase();
 const isInProgressTaskStatus = (s) => {
     const st = normalizeTaskStatus(s);
-    return st === 'in-progress' || st === 'in progress' || st === 'review' || st === 'testing' || st === 'under review' || st === 'needs review';
+    return st === 'in-progress' || st === 'in progress';
 };
 const isCompletedTaskStatus = (s) => {
     const st = normalizeTaskStatus(s);
@@ -4850,8 +4850,8 @@ app.get('/api/users/intern-report/:internId', auth, admin, async (req, res) => {
 
         const getActiveSeconds = (task) => {
             const base = Number(task.totalActiveSeconds) || 0;
-            const st = task.status;
-            if (!isInProgress(st)) return base;
+            const st = normalizeStatus(task.status);
+            if (st !== 'in-progress' && st !== 'in progress') return base;
             const since = task.lastStatusChangedAt || task.startedAt;
             if (!(since instanceof Date) || Number.isNaN(since.getTime())) return base;
             const deltaSeconds = Math.max(0, Math.floor((Date.now() - since.getTime()) / 1000));
@@ -4997,8 +4997,8 @@ app.get('/api/intern/my-report', verifyIntern, async (req, res) => {
 
         const getActiveSeconds = (task) => {
             const base = Number(task.totalActiveSeconds) || 0;
-            const st = task.status;
-            if (!isInProgress(st)) return base;
+            const st = normalizeStatus(task.status);
+            if (st !== 'in-progress' && st !== 'in progress') return base;
             const since = task.lastStatusChangedAt || task.startedAt;
             if (!(since instanceof Date) || Number.isNaN(since.getTime())) return base;
             const deltaSeconds = Math.max(0, Math.floor((Date.now() - since.getTime()) / 1000));

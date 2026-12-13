@@ -16,14 +16,7 @@ const isCompletedStatus = (s) => {
 
 const isInProgressStatus = (s) => {
   const st = normalizeStatus(s);
-  return (
-    st === 'in-progress' ||
-    st === 'in progress' ||
-    st === 'review' ||
-    st === 'testing' ||
-    st === 'under review' ||
-    st === 'needs review'
-  );
+  return st === 'in-progress' || st === 'in progress';
 };
 
 const isDefectStatus = (s) => normalizeStatus(s) === 'defect';
