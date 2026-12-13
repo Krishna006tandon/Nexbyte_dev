@@ -121,31 +121,48 @@ function calculateMemberPerformance(user, tasks, config) {
 
   let multiplierPercent = 0;
   let performanceTierLabel = 'No Tasks';
+  let isEligibleForPayout = true;
+  let minThresholdPercent = 0;
 
   if (safeConfig.mode === 'tiers') {
     const sortedTiers = [...(safeConfig.tiers || DEFAULT_TIERS)].sort(
       (a, b) => Number(b.minScore) - Number(a.minScore)
     );
-    const matched =
-      sortedTiers.find((t) => performanceScore >= Number(t.minScore || 0)) ||
-      sortedTiers[sortedTiers.length - 1] ||
-      { multiplierPercent: 0, label: 'Standard' };
-    multiplierPercent = Number(matched.multiplierPercent || 0);
-    performanceTierLabel = matched.label || `${multiplierPercent}% Tier`;
+    minThresholdPercent =
+      sortedTiers.length > 0 ? Number(sortedTiers[sortedTiers.length - 1].minScore || 0) : 0;
+    const matched = sortedTiers.find((t) => performanceScore >= Number(t.minScore || 0));
+    if (!matched) {
+      multiplierPercent = 0;
+      isEligibleForPayout = false;
+      performanceTierLabel = `Not Payable (<${minThresholdPercent}%)`;
+    } else {
+      multiplierPercent = Number(matched.multiplierPercent || 0);
+      isEligibleForPayout = multiplierPercent > 0;
+      performanceTierLabel = matched.label || `${multiplierPercent}% Tier`;
+    }
   } else {
-    const minP = Number(safeConfig.minMultiplierPercent ?? 0);
+    const minP = Math.max(0, Number(safeConfig.minMultiplierPercent ?? 0));
     const maxP = Number(safeConfig.maxMultiplierPercent ?? 100);
     const upperBound = Math.max(minP, maxP);
-    const baseScoreForCalc = upperBound > 100 ? rawScore : performanceScore;
-    multiplierPercent = Math.round(Math.max(minP, Math.min(upperBound, baseScoreForCalc)));
-    performanceTierLabel = `${multiplierPercent}% Direct`;
+    minThresholdPercent = minP;
+
+    if (performanceScore < minP) {
+      isEligibleForPayout = false;
+      multiplierPercent = 0;
+      performanceTierLabel = `Not Payable (<${minP}%)`;
+    } else {
+      isEligibleForPayout = true;
+      const baseScoreForCalc = upperBound > 100 ? rawScore : performanceScore;
+      multiplierPercent = Math.round(Math.min(upperBound, baseScoreForCalc));
+      performanceTierLabel = `${multiplierPercent}% Direct`;
+    }
   }
 
   const rate = Math.max(0, Number(safeConfig.creditRateInINR ?? 1));
   const unpaidCredits = Math.max(0, Number(user?.credits || 0));
   const paidCredits = Math.max(0, Number(user?.paidCredits || 0));
   const totalCredits = unpaidCredits + paidCredits;
-  const factor = (multiplierPercent / 100) * rate;
+  const factor = isEligibleForPayout ? (multiplierPercent / 100) * rate : 0;
 
   const unpaidPayableAmountInINR = Math.round(unpaidCredits * factor);
   const totalPerformanceAmountInINR = Math.round(totalCredits * factor);
@@ -158,6 +175,8 @@ function calculateMemberPerformance(user, tasks, config) {
     efficiencyRatio: efficiencyRatio == null ? null : Math.round(efficiencyRatio * 100) / 100,
     performanceScore,
     multiplierPercent,
+    isEligibleForPayout,
+    minThresholdPercent,
     performanceTierLabel,
     creditRateInINR: rate,
     formulaMode: safeConfig.mode,

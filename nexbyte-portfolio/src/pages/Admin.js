@@ -42,6 +42,9 @@ const Admin = () => {
   const [resourceInterns, setResourceInterns] = useState([]);
   const [presentationTopics, setPresentationTopics] = useState([]);
   const [groupMeetings, setGroupMeetings] = useState([]);
+  const [clientMeetings, setClientMeetings] = useState([]);
+  const [resendingClientMeetId, setResendingClientMeetId] = useState(null);
+  const [sendingBillEmailFor, setSendingBillEmailFor] = useState(null);
   const [aboutTeamMembers, setAboutTeamMembers] = useState([]);
   const [aboutTeamLoading, setAboutTeamLoading] = useState(false);
   const [aboutTeamError, setAboutTeamError] = useState('');
@@ -525,30 +528,49 @@ const Admin = () => {
 
     let multiplierPercent = 0;
     let tierLabel = 'No Tasks';
+    let isEligibleForPayout = true;
+    let minThresholdPercent = 0;
 
     if (cfg?.mode === 'tiers') {
       const sorted = [...(cfg.tiers || [])].sort((a, b) => Number(b.minScore) - Number(a.minScore));
-      const matched = sorted.find((t) => score >= Number(t.minScore || 0)) || sorted[sorted.length - 1];
-      multiplierPercent = Number(matched?.multiplierPercent || 0);
-      tierLabel = matched?.label || `${multiplierPercent}% Tier`;
+      minThresholdPercent = sorted.length > 0 ? Number(sorted[sorted.length - 1].minScore || 0) : 0;
+      const matched = sorted.find((t) => score >= Number(t.minScore || 0));
+      if (!matched) {
+        multiplierPercent = 0;
+        isEligibleForPayout = false;
+        tierLabel = `Not Payable (<${minThresholdPercent}%)`;
+      } else {
+        multiplierPercent = Number(matched?.multiplierPercent || 0);
+        isEligibleForPayout = multiplierPercent > 0;
+        tierLabel = matched?.label || `${multiplierPercent}% Tier`;
+      }
     } else {
-      const minP = Number(cfg?.minMultiplierPercent ?? 0);
+      const minP = Math.max(0, Number(cfg?.minMultiplierPercent ?? 0));
       const maxP = Number(cfg?.maxMultiplierPercent ?? 100);
       const upper = Math.max(minP, maxP);
-      const rawScore =
-        totalTasks > 0 && efficiencyRatio != null
-          ? completionRate * Math.max(0, Math.min(1.5, Number(efficiencyRatio)))
-          : score;
-      const baseForCalc = upper > 100 ? rawScore : score;
-      multiplierPercent = Math.round(Math.max(minP, Math.min(upper, baseForCalc)));
-      tierLabel = `${multiplierPercent}% Direct`;
+      minThresholdPercent = minP;
+
+      if (score < minP) {
+        isEligibleForPayout = false;
+        multiplierPercent = 0;
+        tierLabel = `Not Payable (<${minP}%)`;
+      } else {
+        isEligibleForPayout = true;
+        const rawScore =
+          totalTasks > 0 && efficiencyRatio != null
+            ? completionRate * Math.max(0, Math.min(1.5, Number(efficiencyRatio)))
+            : score;
+        const baseForCalc = upper > 100 ? rawScore : score;
+        multiplierPercent = Math.round(Math.min(upper, baseForCalc));
+        tierLabel = `${multiplierPercent}% Direct`;
+      }
     }
 
     const rate = Math.max(0, Number(cfg?.creditRateInINR ?? 1));
     const unpaidCredits = Math.max(0, Number(member?.credits || 0));
     const paidCredits = Math.max(0, Number(member?.paidCredits || 0));
     const totalCredits = unpaidCredits + paidCredits;
-    const factor = (multiplierPercent / 100) * rate;
+    const factor = isEligibleForPayout ? (multiplierPercent / 100) * rate : 0;
     const payableAmountInINR = Math.round(unpaidCredits * factor);
     const paidAmountInINR = Math.max(0, Number(member?.paidAmountInINR || 0));
     const totalValueInINR = Math.round(totalCredits * factor);
@@ -560,6 +582,8 @@ const Admin = () => {
       completedTasks,
       efficiencyRatio,
       multiplierPercent,
+      isEligibleForPayout,
+      minThresholdPercent,
       tierLabel,
       rate,
       unpaidCredits,
@@ -683,6 +707,16 @@ const Admin = () => {
     invitedInterns: [],
   });
 
+  const [clientMeetingData, setClientMeetingData] = useState({
+    client: '',
+    project: '',
+    title: '',
+    description: '',
+    meetLink: '',
+    scheduledAt: '',
+    durationMinutes: 45,
+  });
+
   const [localSrsData, setLocalSrsData] = useState({
     projectName: '',
     projectDescription: '',
@@ -803,6 +837,26 @@ const Admin = () => {
             setResourceInterns(usersData.filter((member) => member.role === 'intern'));
           } else {
             console.error(usersData.message);
+          }
+        } else if (location.pathname === '/admin/client-meetings') {
+          const [clientMeetRes, clientsRes, projectsRes] = await Promise.all([
+            fetch('/api/client-meetings', { headers }),
+            fetch('/api/clients', { headers }),
+            fetch('/api/projects', { headers }),
+          ]);
+          const clientMeetData = await clientMeetRes.json();
+          const clientsData = await clientsRes.json();
+          const projectsData = await projectsRes.json();
+          if (clientMeetRes.ok) {
+            setClientMeetings(Array.isArray(clientMeetData) ? clientMeetData : []);
+          } else {
+            console.error(clientMeetData.message);
+          }
+          if (clientsRes.ok) {
+            setClients(Array.isArray(clientsData) ? clientsData : []);
+          }
+          if (projectsRes.ok) {
+            setProjects(Array.isArray(projectsData) ? projectsData : []);
           }
         } else if (location.pathname === '/admin/group-meetings') {
           const [meetingsRes, usersRes] = await Promise.all([
@@ -1530,6 +1584,13 @@ const Admin = () => {
           status: 'Unpaid',
         });
         setBillInvoiceFile(null);
+        if (data.emailSent === false && data.emailError) {
+          setErrorMessage(`Bill saved, but email failed: ${data.emailError}`);
+        } else {
+          setSuccessMessage(
+            `Bill added! Invoice PDF (${data.attachmentCount ?? 1} attachment) emailed to client.`
+          );
+        }
         const fetchRes = await fetch('/api/bills', {
           headers: { 'x-auth-token': token },
         });
@@ -1538,6 +1599,7 @@ const Admin = () => {
           setBills(updatedBills);
         }
       } else {
+        setErrorMessage(data.message || 'Failed to add bill');
         console.error(data.message);
       }
     } catch (err) {
@@ -1730,6 +1792,136 @@ const Admin = () => {
     } catch (err) {
       console.error(err);
       setErrorMessage('Failed to schedule group meet.');
+    }
+  };
+
+  const handleClientMeetingChange = (e) => {
+    const { name, value } = e.target;
+    setClientMeetingData((prev) => ({
+      ...prev,
+      [name]: value,
+      ...(name === 'client' ? { project: '' } : {}),
+    }));
+  };
+
+  const handleAddClientMeeting = async (e) => {
+    e.preventDefault();
+    const token = localStorage.getItem('token');
+    setSuccessMessage('');
+    setErrorMessage('');
+
+    try {
+      const payload = {
+        ...clientMeetingData,
+        scheduledAt: new Date(clientMeetingData.scheduledAt).toISOString(),
+        durationMinutes: Number(clientMeetingData.durationMinutes) || 45,
+      };
+
+      const res = await fetch('/api/client-meetings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-token': token,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMessage(data.message || 'Failed to schedule client meeting');
+        return;
+      }
+
+      setClientMeetings((prev) => [data, ...prev]);
+      setClientMeetingData({
+        client: '',
+        project: '',
+        title: '',
+        description: '',
+        meetLink: '',
+        scheduledAt: '',
+        durationMinutes: 45,
+      });
+
+      if (data.emailResult?.success) {
+        setSuccessMessage(
+          `Client Google Meet scheduled & full meeting details shared with ${data.client?.email || 'client'}.`
+        );
+      } else {
+        setSuccessMessage('Client meeting saved (email delivery failed: check SMTP settings).');
+        if (data.emailResult?.error) {
+          setErrorMessage(`Email failed: ${data.emailResult.error}`);
+        }
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMessage('Failed to schedule client meeting.');
+    }
+  };
+
+  const handleResendClientMeeting = async (meetingId) => {
+    const token = localStorage.getItem('token');
+    setSuccessMessage('');
+    setErrorMessage('');
+    try {
+      setResendingClientMeetId(meetingId);
+      const res = await fetch(`/api/client-meetings/${meetingId}/resend`, {
+        method: 'POST',
+        headers: { 'x-auth-token': token },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to resend meeting invite');
+      }
+      setClientMeetings((prev) =>
+        prev.map((m) => (m._id === meetingId ? { ...m, emailSent: true } : m))
+      );
+      setSuccessMessage(data.message || 'Meeting invite resent to client.');
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to resend meeting invite');
+    } finally {
+      setResendingClientMeetId(null);
+    }
+  };
+
+  const handleDeleteClientMeeting = async (meetingId) => {
+    if (!window.confirm('Delete this scheduled client meeting?')) return;
+    const token = localStorage.getItem('token');
+    try {
+      const res = await fetch(`/api/client-meetings/${meetingId}`, {
+        method: 'DELETE',
+        headers: { 'x-auth-token': token },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to delete client meeting');
+      }
+      setClientMeetings((prev) => prev.filter((m) => m._id !== meetingId));
+      setSuccessMessage('Client meeting removed.');
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to delete client meeting');
+    }
+  };
+
+  const handleSendBillEmail = async (billId) => {
+    const token = localStorage.getItem('token');
+    setSuccessMessage('');
+    setErrorMessage('');
+    try {
+      setSendingBillEmailFor(billId);
+      const res = await fetch(`/api/bills/${billId}/send-email`, {
+        method: 'POST',
+        headers: { 'x-auth-token': token },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to send invoice email');
+      }
+      setSuccessMessage(data.message || 'Invoice email with PDF sent to client.');
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to send invoice email');
+    } finally {
+      setSendingBillEmailFor(null);
     }
   };
 
@@ -2107,7 +2299,14 @@ const Admin = () => {
         throw new Error(savedBill.message || 'Failed to save bill');
       }
 
-      setSuccessMessage('Invoice saved, emailed to client, and generating PDF...');
+      if (savedBill.emailSent === false && savedBill.emailError) {
+        setErrorMessage(`Invoice saved, but email failed: ${savedBill.emailError}`);
+        setSuccessMessage('Invoice saved, generating PDF...');
+      } else {
+        setSuccessMessage(
+          `Invoice saved, PDF (${savedBill.attachmentCount ?? 1} attachment) emailed to client, and downloading copy...`
+        );
+      }
 
       const clientDetails = clients.find(c => c._id === invoiceGenData.client);
       const projectDetails = projects.find(p => p._id === invoiceGenData.project);
@@ -2640,7 +2839,9 @@ const Admin = () => {
                   {payoutConfig.mode !== 'tiers' && (
                     <>
                       <div>
-                        <label style={{ display: 'block', fontSize: '0.8rem', marginBottom: '4px' }}>Min Payout %</label>
+                        <label style={{ display: 'block', fontSize: '0.8rem', marginBottom: '4px' }}>
+                          Min Qualifying Score % (&lt; = Not Payable)
+                        </label>
                         <input
                           type="number"
                           min="0"
@@ -2802,8 +3003,10 @@ const Admin = () => {
                       </td>
                       <td>
                         <div>
-                          <strong>
-                            Payable: ₹{summary.payableAmountInINR.toLocaleString('en-IN')}
+                          <strong style={{ color: !summary.isEligibleForPayout && summary.unpaidCredits > 0 ? '#ef4444' : undefined }}>
+                            {!summary.isEligibleForPayout && summary.unpaidCredits > 0
+                              ? `Not Payable (< ${summary.minThresholdPercent}%)`
+                              : `Payable: ₹${summary.payableAmountInINR.toLocaleString('en-IN')}`}
                           </strong>
                         </div>
                         <div style={{ fontSize: '0.78rem', color: summary.unpaidCredits > 0 ? '#d97706' : '#6b7280' }}>
@@ -2860,12 +3063,19 @@ const Admin = () => {
                             type="button"
                             className="btn btn-primary"
                             style={{ marginLeft: '6px' }}
-                            disabled={payingCreditsFor === member._id}
+                            disabled={!summary.isEligibleForPayout || payingCreditsFor === member._id}
+                            title={
+                              !summary.isEligibleForPayout
+                                ? `Performance (${summary.score}%) must be >= ${summary.minThresholdPercent}% to pay credits`
+                                : 'Mark all current credits as Paid and reset balance to 0'
+                            }
                             onClick={() => handleMarkCreditsPaid(member)}
                           >
                             {payingCreditsFor === member._id
                               ? 'Paying...'
-                              : `Pay Credits (₹${summary.payableAmountInINR.toLocaleString('en-IN')})`}
+                              : !summary.isEligibleForPayout
+                                ? `Not Payable (<${summary.minThresholdPercent}%)`
+                                : `Pay Credits (₹${summary.payableAmountInINR.toLocaleString('en-IN')})`}
                           </button>
                         )}
                         {(member.role === 'intern' || member.role === 'user' || member.role === 'member') && (
@@ -3306,6 +3516,14 @@ const Admin = () => {
                                       <button onClick={() => handlePaymentNotDone(bill._id)} className="btn btn-danger">Mark Unpaid</button>
                                     )}
                                     <button onClick={() => handleDownloadBill(bill)} className="btn btn-info">Download</button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSendBillEmail(bill._id)}
+                                      className="btn btn-secondary"
+                                      disabled={sendingBillEmailFor === bill._id}
+                                    >
+                                      {sendingBillEmailFor === bill._id ? 'Sending Mail...' : 'Send Invoice Mail'}
+                                    </button>
                                     <input type="file" onChange={(e) => handleUploadInvoice(bill._id, e.target.files[0])} />
                                     {bill.invoiceFile && (
                                       <a href={bill.invoiceFile} target="_blank" rel="noreferrer">View Uploaded Invoice</a>
@@ -3552,6 +3770,158 @@ const Admin = () => {
                   <div className="generated-srs">
                     <h3>No presentation topics assigned</h3>
                     <p>Assign a topic to an intern and they will be able to submit their research paper from the intern panel.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {location.pathname === '/admin/client-meetings' && (
+            <div>
+              <h2>Client Meetings (Google Meet)</h2>
+              <div className="form-container">
+                <form onSubmit={handleAddClientMeeting}>
+                  <h3>Schedule Client Google Meet</h3>
+                  <select
+                    name="client"
+                    value={clientMeetingData.client}
+                    onChange={handleClientMeetingChange}
+                    required
+                  >
+                    <option value="">Select Client</option>
+                    {clients.map((c) => (
+                      <option key={c._id} value={c._id}>
+                        {c.clientName} ({c.email})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    name="project"
+                    value={clientMeetingData.project}
+                    onChange={handleClientMeetingChange}
+                  >
+                    <option value="">Select Project (Optional)</option>
+                    {projects
+                      .filter((p) => {
+                        if (!clientMeetingData.client) return true;
+                        const associatedId = p.associatedClient?._id || p.associatedClient;
+                        return !associatedId || String(associatedId) === String(clientMeetingData.client);
+                      })
+                      .map((p) => (
+                        <option key={p._id} value={p._id}>
+                          {p.projectName}
+                        </option>
+                      ))}
+                  </select>
+                  <input
+                    type="text"
+                    name="title"
+                    placeholder="Meeting Title (e.g., Sprint Review & Project Demo)"
+                    value={clientMeetingData.title}
+                    onChange={handleClientMeetingChange}
+                    required
+                  />
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <input
+                      type="url"
+                      name="meetLink"
+                      placeholder="Google Meet Link (https://meet.google.com/...)"
+                      value={clientMeetingData.meetLink}
+                      onChange={handleClientMeetingChange}
+                      style={{ flex: 1, minWidth: '220px' }}
+                      required
+                    />
+                    <a
+                      href="https://meet.new"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-secondary"
+                      style={{ whiteSpace: 'nowrap' }}
+                    >
+                      Create Google Meet Link ↗
+                    </a>
+                  </div>
+                  <input
+                    type="datetime-local"
+                    name="scheduledAt"
+                    value={clientMeetingData.scheduledAt}
+                    onChange={handleClientMeetingChange}
+                    required
+                  />
+                  <input
+                    type="number"
+                    name="durationMinutes"
+                    min="15"
+                    step="15"
+                    placeholder="Duration in minutes"
+                    value={clientMeetingData.durationMinutes}
+                    onChange={handleClientMeetingChange}
+                    required
+                  />
+                  <textarea
+                    name="description"
+                    placeholder="Full Meeting Details & Agenda (topics to cover, demo notes, prep instructions)..."
+                    value={clientMeetingData.description}
+                    onChange={handleClientMeetingChange}
+                    rows="4"
+                    required
+                  ></textarea>
+                  {successMessage && <p className="resource-message success">{successMessage}</p>}
+                  {errorMessage && <p className="resource-message error">{errorMessage}</p>}
+                  <button type="submit" className="btn btn-primary">
+                    Schedule &amp; Share Google Meet to Client
+                  </button>
+                </form>
+              </div>
+
+              <div className="resource-admin-grid">
+                {clientMeetings.length > 0 ? (
+                  clientMeetings.map((meeting) => (
+                    <div key={meeting._id} className="resource-admin-card">
+                      <div className="resource-admin-meta">
+                        <span>{formatMeetingDate(meeting.scheduledAt)}</span>
+                        <span>{formatMeetingTime(meeting.scheduledAt)}</span>
+                        <span>{meeting.durationMinutes} mins</span>
+                      </div>
+                      <h3>{meeting.title}</h3>
+                      <p className="resource-tags">
+                        <strong>Client:</strong> {meeting.client?.clientName || 'Client'} ({meeting.client?.email || 'No email'})
+                      </p>
+                      {(meeting.project?.projectName || meeting.client?.projectName) && (
+                        <p className="resource-tags">
+                          <strong>Project:</strong> {meeting.project?.projectName || meeting.client?.projectName}
+                        </p>
+                      )}
+                      <p>{meeting.description}</p>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
+                        <a href={meeting.meetLink} target="_blank" rel="noreferrer" className="btn btn-primary">
+                          Join Google Meet ↗
+                        </a>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          disabled={resendingClientMeetId === meeting._id}
+                          onClick={() => handleResendClientMeeting(meeting._id)}
+                        >
+                          {resendingClientMeetId === meeting._id ? 'Sending...' : 'Resend Mail'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          onClick={() => handleDeleteClientMeeting(meeting._id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                      <p className="resource-tags" style={{ marginTop: '8px' }}>
+                        Email Status: {meeting.emailSent ? 'Shared with client ✓' : 'Not sent'}
+                      </p>
+                    </div>
+                  ))
+                ) : (
+                  <div className="generated-srs">
+                    <h3>No client meetings scheduled yet</h3>
+                    <p>Schedule karne par client ko Google Meet link aur poori meeting detail email par share ho jayegi, aur unke Client Panel me bhi show hogi.</p>
                   </div>
                 )}
               </div>

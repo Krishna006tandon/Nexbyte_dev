@@ -719,8 +719,10 @@ const Member = () => {
                     <p>
                       <strong>Payable Amount (Est.):</strong>{' '}
                       ₹{Number(userData?.performanceMetrics?.unpaidPayableAmountInINR ?? 0).toLocaleString('en-IN')}{' '}
-                      <span style={{ fontSize: '0.8rem', color: '#5e6065' }}>
-                        ({Number(userData?.performanceMetrics?.multiplierPercent ?? 0)}% payout)
+                      <span style={{ fontSize: '0.8rem', color: userData?.performanceMetrics?.isEligibleForPayout === false ? '#dc2626' : '#5e6065' }}>
+                        ({userData?.performanceMetrics?.isEligibleForPayout === false
+                          ? `Not Payable — need ≥ ${userData?.performanceMetrics?.minThresholdPercent ?? 0}% performance`
+                          : `${Number(userData?.performanceMetrics?.multiplierPercent ?? 0)}% payout`})
                       </span>
                     </p>
                     <p>
@@ -961,9 +963,15 @@ const Member = () => {
               <div className="progress-stats" style={{ marginTop: '16px' }}>
                 <div className="stat-item">
                   <span className="stat-value">
-                    ₹{Number(userData?.performanceMetrics?.unpaidPayableAmountInINR ?? 0).toLocaleString('en-IN')}
+                    {userData?.performanceMetrics?.isEligibleForPayout === false && Number(userData?.credits || 0) > 0
+                      ? 'Not Payable'
+                      : `₹${Number(userData?.performanceMetrics?.unpaidPayableAmountInINR ?? 0).toLocaleString('en-IN')}`}
                   </span>
-                  <span className="stat-label">Estimated Payable Amount</span>
+                  <span className="stat-label">
+                    {userData?.performanceMetrics?.isEligibleForPayout === false && Number(userData?.credits || 0) > 0
+                      ? `Need ≥ ${userData?.performanceMetrics?.minThresholdPercent ?? 0}% performance`
+                      : 'Estimated Payable Amount'}
+                  </span>
                 </div>
                 <div className="stat-item">
                   <span className="stat-value">{Number(userData?.credits || 0).toLocaleString('en-IN')} cr</span>

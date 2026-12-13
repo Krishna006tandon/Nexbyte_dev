@@ -28,6 +28,7 @@ const Diary = require('./models/Diary');
 const Report = require('./models/Report');
 const Notification = require('./models/Notification');
 const GroupMeeting = require('./models/GroupMeeting');
+const ClientMeeting = require('./models/ClientMeeting');
 const Resource = require('./models/Resource');
 const Project = require('./models/Project');
 const Internship = require('./models/Internship');
@@ -1076,6 +1077,7 @@ const buildInvoiceEmailAttachments = async ({ bill, clientData, projectName, upl
         filename: uploadedFile.originalname || `invoice_${bill._id}.pdf`,
         content: uploadedFile.buffer,
         contentType: uploadedFile.mimetype || 'application/pdf',
+        contentDisposition: 'attachment',
       },
     ];
   }
@@ -1085,12 +1087,16 @@ const buildInvoiceEmailAttachments = async ({ bill, clientData, projectName, upl
     projectName,
     items: bill.items,
   });
-  if (!pdfBuffer) return [];
+  if (!pdfBuffer || pdfBuffer.length === 0) {
+    console.warn(`Invoice PDF buffer empty for bill ${bill._id}`);
+    return [];
+  }
   return [
     {
       filename: `invoice_${bill._id}.pdf`,
       content: pdfBuffer,
       contentType: 'application/pdf',
+      contentDisposition: 'attachment',
     },
   ];
 };
@@ -3456,7 +3462,7 @@ app.post('/api/bills', auth, admin, uploadDocument.single('invoiceFile'), async 
       uploadedFile: req.file,
     });
 
-    await sendMailSafe(
+    const mailResult = await sendMailSafe(
       {
         from: getFromAddress('NexByte'),
         to: clientData.email,
@@ -3473,9 +3479,73 @@ app.post('/api/bills', auth, admin, uploadDocument.single('invoiceFile'), async 
     );
 
     const populatedBill = await Bill.findById(newBill._id).populate('client', 'clientName projectName totalBudget');
-    res.json(populatedBill);
+    res.json({
+      ...populatedBill.toObject(),
+      emailSent: mailResult.success,
+      attachmentCount: attachments.length,
+      ...(mailResult.success ? {} : { emailError: mailResult.error }),
+    });
   } catch (err) {
     console.error(err.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @route   POST api/bills/:billId/send-email
+// @desc    Send / resend invoice email with attached PDF to the client
+// @access  Private (admin)
+app.post('/api/bills/:billId/send-email', auth, admin, async (req, res) => {
+  try {
+    const bill = await Bill.findById(req.params.billId);
+    if (!bill) {
+      return res.status(404).json({ message: 'Bill not found' });
+    }
+
+    const clientData = await Client.findById(bill.client).select(
+      'clientName contactPerson email alternateEmail projectName billingAddress'
+    );
+    if (!clientData || !clientData.email) {
+      return res.status(400).json({ message: 'Client email address is missing' });
+    }
+
+    const projectName = await resolveBillProjectName(bill, clientData);
+    const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
+
+    const recipients = [clientData.email, clientData.alternateEmail]
+      .map((e) => String(e || '').trim())
+      .filter((e, idx, arr) => e && arr.indexOf(e) === idx);
+
+    const mailResult = await sendMailSafe(
+      {
+        from: getFromAddress('NexByte'),
+        to: recipients[0],
+        ...(recipients.length > 1 ? { cc: recipients.slice(1).join(', ') } : {}),
+        subject: `Invoice (${bill.status || 'Unpaid'}) - ${projectName}`,
+        html: buildBillEmailHtml({
+          greetingName: clientData.contactPerson || clientData.clientName,
+          introText: 'Please find your official invoice PDF attached below.',
+          bill,
+          projectName,
+        }),
+        attachments,
+      },
+      'bill-manual-resend-client'
+    );
+
+    if (!mailResult.success) {
+      return res.status(500).json({
+        message: mailResult.error || 'Failed to send invoice email',
+        attachmentCount: attachments.length,
+      });
+    }
+
+    res.json({
+      message: `Invoice email with PDF sent to ${recipients.join(', ')}`,
+      attachmentCount: attachments.length,
+      messageId: mailResult.messageId,
+    });
+  } catch (err) {
+    console.error('Error resending invoice email:', err.message);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -6071,6 +6141,245 @@ app.get('/api/intern/group-meetings', verifyIntern, async (req, res) => {
   }
 });
 
+// Helper: send Google Meet invitation email with full meeting details to a client
+async function sendClientMeetingEmail({ meeting, clientDoc, projectDoc }) {
+  const recipientEmails = [clientDoc?.email, clientDoc?.alternateEmail]
+    .map((e) => String(e || '').trim())
+    .filter((e, idx, arr) => e && arr.indexOf(e) === idx);
+
+  if (recipientEmails.length === 0) {
+    return { success: false, error: 'Client has no email address' };
+  }
+
+  const meetingDate = new Date(meeting.scheduledAt);
+  const formattedDate = meetingDate.toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const formattedTime = meetingDate.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const projectName = projectDoc?.projectName || clientDoc?.projectName || 'General Discussion';
+  const greeting = clientDoc?.contactPerson || clientDoc?.clientName || 'Client';
+
+  return sendMailSafe(
+    {
+      from: getFromAddress('NexByte'),
+      to: recipientEmails[0],
+      ...(recipientEmails.length > 1 ? { cc: recipientEmails.slice(1).join(', ') } : {}),
+      subject: `Google Meet Scheduled: ${meeting.title} (${formattedDate})`,
+      html: `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #1f2023; max-width: 620px; margin: 0 auto; border: 1px solid #e2e5ea; border-radius: 10px; overflow: hidden; background: #ffffff;">
+          <div style="background: #1f2023; color: #ffffff; padding: 20px 24px;">
+            <div style="font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: #d1d5db;">NexByte Core • Client Meeting Invite</div>
+            <h2 style="margin: 6px 0 0; font-size: 20px; font-weight: 700;">${meeting.title}</h2>
+          </div>
+          <div style="padding: 24px; line-height: 1.6;">
+            <p style="margin-top: 0;">Hi <strong>${greeting}</strong>,</p>
+            <p>Your Google Meet session with the NexByte Core team has been scheduled. Here are the complete meeting details:</p>
+            <table style="width: 100%; border-collapse: collapse; margin: 16px 0; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+              <tr>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; color: #64748b; width: 34%;"><strong>Client</strong></td>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0;">${clientDoc.clientName || greeting}</td>
+              </tr>
+              <tr>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; color: #64748b;"><strong>Project</strong></td>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0;">${projectName}</td>
+              </tr>
+              <tr>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; color: #64748b;"><strong>Date</strong></td>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0;">${formattedDate}</td>
+              </tr>
+              <tr>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; color: #64748b;"><strong>Time (IST)</strong></td>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0;">${formattedTime} IST</td>
+              </tr>
+              <tr>
+                <td style="padding: 10px 14px; color: #64748b;"><strong>Duration</strong></td>
+                <td style="padding: 10px 14px;">${meeting.durationMinutes} minutes</td>
+              </tr>
+            </table>
+            <div style="margin: 16px 0; padding: 14px; background: #f4f5f7; border-left: 4px solid #1f2023; border-radius: 4px;">
+              <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; color: #5e6065; margin-bottom: 4px;">Meeting Agenda / Details</div>
+              <div style="white-space: pre-line; color: #1f2023;">${meeting.description}</div>
+            </div>
+            <div style="margin: 22px 0; text-align: center;">
+              <a href="${meeting.meetLink}" target="_blank" rel="noreferrer" style="display: inline-block; background: #1f2023; color: #ffffff; text-decoration: none; font-weight: 600; padding: 12px 24px; border-radius: 6px;">
+                Join Google Meet
+              </a>
+            </div>
+            <p style="font-size: 13px; color: #5e6065; word-break: break-all;">
+              <strong>Direct Meet Link:</strong> <a href="${meeting.meetLink}" target="_blank" rel="noreferrer">${meeting.meetLink}</a>
+            </p>
+            <p style="margin-bottom: 0; font-size: 13px; color: #5e6065;">
+              Regards,<br/>NexByte Core Team
+            </p>
+          </div>
+        </div>
+      `,
+    },
+    'client-meeting-scheduled'
+  );
+}
+
+// Get all client meetings (admin)
+app.get('/api/client-meetings', auth, admin, async (req, res) => {
+  try {
+    const meetings = await ClientMeeting.find()
+      .populate('client', 'clientName contactPerson email alternateEmail projectName')
+      .populate('project', 'projectName')
+      .populate('createdBy', 'email')
+      .sort({ scheduledAt: -1, createdAt: -1 });
+    res.json(meetings);
+  } catch (err) {
+    console.error('Error fetching client meetings:', err.message);
+    res.status(500).json({ message: 'Server Error' });
+  }
+});
+
+// Create & email a Google Meet invite to a client (admin)
+app.post('/api/client-meetings', auth, admin, async (req, res) => {
+  try {
+    const {
+      client: clientId,
+      project: projectId,
+      title,
+      description,
+      meetLink,
+      scheduledAt,
+      durationMinutes,
+    } = req.body || {};
+
+    if (!clientId || !title || !description || !meetLink || !scheduledAt) {
+      return res.status(400).json({
+        message: 'Client, title, agenda details, Google Meet link, and date/time are required',
+      });
+    }
+
+    const clientDoc = await Client.findById(clientId).select(
+      'clientName contactPerson email alternateEmail projectName'
+    );
+    if (!clientDoc) {
+      return res.status(404).json({ message: 'Selected client not found' });
+    }
+
+    const scheduledAtValue = String(scheduledAt).trim();
+    const parsedScheduledAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(scheduledAtValue)
+      ? new Date(`${scheduledAtValue}:00+05:30`)
+      : new Date(scheduledAtValue);
+
+    if (Number.isNaN(parsedScheduledAt.getTime())) {
+      return res.status(400).json({ message: 'Invalid scheduled date/time' });
+    }
+
+    let projectDoc = null;
+    if (projectId) {
+      projectDoc = await Project.findById(projectId).select('projectName');
+    }
+
+    const meeting = new ClientMeeting({
+      client: clientDoc._id,
+      ...(projectDoc ? { project: projectDoc._id } : {}),
+      title: String(title).trim(),
+      description: String(description).trim(),
+      meetLink: String(meetLink).trim(),
+      scheduledAt: parsedScheduledAt,
+      durationMinutes: Number(durationMinutes) || 45,
+      createdBy: req.user.id,
+    });
+
+    await meeting.save();
+
+    const mailResult = await sendClientMeetingEmail({ meeting, clientDoc, projectDoc });
+    if (mailResult.success) {
+      meeting.emailSent = true;
+      await meeting.save();
+    }
+
+    const populated = await ClientMeeting.findById(meeting._id)
+      .populate('client', 'clientName contactPerson email alternateEmail projectName')
+      .populate('project', 'projectName')
+      .populate('createdBy', 'email')
+      .lean();
+
+    res.status(201).json({
+      ...populated,
+      emailResult: mailResult,
+    });
+  } catch (err) {
+    console.error('Error creating client meeting:', err.message);
+    res.status(500).json({ message: 'Server Error' });
+  }
+});
+
+// Resend client meeting Google Meet email (admin)
+app.post('/api/client-meetings/:id/resend', auth, admin, async (req, res) => {
+  try {
+    const meeting = await ClientMeeting.findById(req.params.id);
+    if (!meeting) {
+      return res.status(404).json({ message: 'Client meeting not found' });
+    }
+
+    const [clientDoc, projectDoc] = await Promise.all([
+      Client.findById(meeting.client).select('clientName contactPerson email alternateEmail projectName'),
+      meeting.project ? Project.findById(meeting.project).select('projectName') : Promise.resolve(null),
+    ]);
+
+    if (!clientDoc) {
+      return res.status(404).json({ message: 'Client not found' });
+    }
+
+    const mailResult = await sendClientMeetingEmail({ meeting, clientDoc, projectDoc });
+    if (!mailResult.success) {
+      return res.status(500).json({ message: mailResult.error || 'Failed to send meeting email' });
+    }
+
+    meeting.emailSent = true;
+    await meeting.save();
+
+    res.json({
+      message: `Google Meet invite resent to ${clientDoc.email}`,
+      emailSent: true,
+    });
+  } catch (err) {
+    console.error('Error resending client meeting email:', err.message);
+    res.status(500).json({ message: 'Server Error' });
+  }
+});
+
+// Delete client meeting (admin)
+app.delete('/api/client-meetings/:id', auth, admin, async (req, res) => {
+  try {
+    const deleted = await ClientMeeting.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ message: 'Client meeting not found' });
+    }
+    res.json({ message: 'Client meeting deleted' });
+  } catch (err) {
+    console.error('Error deleting client meeting:', err.message);
+    res.status(500).json({ message: 'Server Error' });
+  }
+});
+
+// Get meetings for the authenticated client
+app.get('/api/client/meetings', auth, client, async (req, res) => {
+  try {
+    const meetings = await ClientMeeting.find({ client: req.user.id })
+      .populate('project', 'projectName')
+      .sort({ scheduledAt: -1, createdAt: -1 });
+    res.json(meetings);
+  } catch (err) {
+    console.error('Error fetching client portal meetings:', err.message);
+    res.status(500).json({ message: 'Server Error' });
+  }
+});
+
 // @route   PUT api/intern/tasks/:id
 // @desc    Update task status (intern only)
 // @access  Private (intern)
@@ -7108,6 +7417,11 @@ app.post('/api/admin/users/:userId/credits', auth, admin, async (req, res) => {
     let performanceScoreAtPayout;
 
     if (type === 'redeemed') {
+      if (!perfMetricsBefore.isEligibleForPayout) {
+        return res.status(400).json({
+          message: `Credits are not payable: member performance (${perfMetricsBefore.performanceScore}%) must be >= ${perfMetricsBefore.minThresholdPercent}%.`,
+        });
+      }
       const settledCredits = Math.abs(appliedDelta);
       const rate = Math.max(0, Number(payoutConfig.creditRateInINR ?? 1));
       const multiplier = Math.max(0, Number(perfMetricsBefore.multiplierPercent || 0));

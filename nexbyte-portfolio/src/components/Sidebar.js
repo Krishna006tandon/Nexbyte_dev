@@ -12,6 +12,7 @@ const Sidebar = () => {
     { to: "/admin/clients", text: "Clients" },
     { to: "/admin/projects", text: "Projects" },
     { to: "/admin/invoice-generator", text: "Invoice Generator" },
+    { to: "/admin/client-meetings", text: "Client Meetings" },
     { to: "/admin/group-meetings", text: "Group Meetings" },
     { to: "/admin/presentation-topics", text: "Presentation Topics" },
     { to: "/admin/resources", text: "Resources" },

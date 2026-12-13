@@ -39,6 +39,7 @@ const ClientPanel = () => {
   const [ticketForm, setTicketForm] = useState({ subject: '', category: 'General', priority: 'medium', message: '' });
   const [ticketCreating, setTicketCreating] = useState(false);
   const [ticketReplies, setTicketReplies] = useState({});
+  const [clientMeetings, setClientMeetings] = useState([]);
 
   const handlePayNow = (bill) => {
     setSelectedBill(bill);
@@ -201,6 +202,23 @@ const ClientPanel = () => {
       }
     };
     fetchTickets();
+  }, [resolvedClientId]);
+
+  useEffect(() => {
+    const fetchMeetings = async () => {
+      if (!resolvedClientId) return;
+      try {
+        const token = localStorage.getItem('token');
+        const res = await fetch('/api/client/meetings', { headers: { 'x-auth-token': token } });
+        if (res.ok) {
+          const list = await res.json();
+          setClientMeetings(Array.isArray(list) ? list : []);
+        }
+      } catch (err) {
+        console.error('Failed to fetch client meetings:', err);
+      }
+    };
+    fetchMeetings();
   }, [resolvedClientId]);
 
   const handleCreateTicket = async (e) => {
@@ -984,6 +1002,56 @@ const ClientPanel = () => {
     </div>
   );
 
+  const renderMeetings = () => (
+    <div className="srs-view">
+      <h2>Scheduled Google Meetings</h2>
+      {clientMeetings.length > 0 ? (
+        <div style={{ display: 'grid', gap: '16px', marginTop: '14px' }}>
+          {clientMeetings.map((meet) => {
+            const when = meet.scheduledAt ? new Date(meet.scheduledAt) : null;
+            return (
+              <div
+                key={meet._id}
+                style={{
+                  padding: '18px',
+                  border: '1px solid #30363d',
+                  borderRadius: '8px',
+                  background: '#161b22',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                  <h3 style={{ margin: 0 }}>{meet.title}</h3>
+                  <span style={{ fontSize: '0.84rem', color: '#8b949e' }}>
+                    {when ? `${when.toLocaleDateString('en-IN')} • ${when.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''} ({meet.durationMinutes || 45} mins)
+                  </span>
+                </div>
+                {meet.project?.projectName && (
+                  <p style={{ margin: '8px 0 4px', color: '#9ca3af', fontSize: '0.9rem' }}>
+                    <strong>Project:</strong> {meet.project.projectName}
+                  </p>
+                )}
+                <p style={{ margin: '8px 0 14px', whiteSpace: 'pre-line', color: '#d1d5db' }}>
+                  {meet.description}
+                </p>
+                <a
+                  href={meet.meetLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="download-btn"
+                  style={{ display: 'inline-block', textDecoration: 'none' }}
+                >
+                  Join Google Meet ↗
+                </a>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p>No meetings scheduled yet. When NexByte schedules a Google Meet with you, full details &amp; the link will appear here and in your email.</p>
+      )}
+    </div>
+  );
+
   return (
     <div className="client-panel-container">
       <div className="sidebar">
@@ -998,6 +1066,9 @@ const ClientPanel = () => {
           <li onClick={() => setActiveView('billing')} className={activeView === 'billing' ? 'active' : ''}>
             Billing
           </li>
+          <li onClick={() => setActiveView('meetings')} className={activeView === 'meetings' ? 'active' : ''}>
+            Meetings ({clientMeetings.length})
+          </li>
           <li onClick={() => setActiveView('tickets')} className={activeView === 'tickets' ? 'active' : ''}>
             Support Tickets
           </li>
@@ -1011,6 +1082,7 @@ const ClientPanel = () => {
         {activeView === 'dashboard' && renderDashboard()}
         {activeView === 'srs' && renderSrs()}
         {activeView === 'billing' && renderBilling()}
+        {activeView === 'meetings' && renderMeetings()}
         {activeView === 'tickets' && renderTickets()}
         {activeView === 'profile' && renderProfile()}
 
