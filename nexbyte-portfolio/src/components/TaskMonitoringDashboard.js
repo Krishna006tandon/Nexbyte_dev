@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { formatClockDuration, getLiveTaskSeconds } from '../utils/taskTime';
 import './TaskMonitoringDashboard.css';
 
 const TaskMonitoringDashboard = () => {
@@ -304,13 +305,18 @@ const TaskMonitoringDashboard = () => {
                 <th>Assigned To</th>
                 <th>Priority</th>
                 <th>Status</th>
+                <th>Time Taken</th>
+                <th>Reverts</th>
                 <th>Due Date</th>
                 <th>Reward</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {filteredTasks.map(task => (
+              {filteredTasks.map((task) => {
+                const stLower = String(task.status || '').trim().toLowerCase();
+                const canRevert = ['review', 'under review', 'needs review', 'testing', 'completed', 'done', 'approved'].includes(stLower);
+                return (
                 <tr key={task._id}>
                   <td>
                     <div className="task-info">
@@ -362,6 +368,21 @@ const TaskMonitoringDashboard = () => {
                     </span>
                   </td>
                   <td>
+                    <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: '0.9rem' }}>
+                      {formatClockDuration(getLiveTaskSeconds(task))}
+                    </div>
+                    <small style={{ color: '#6b7280' }}>Est: {task.estimated_effort_hours || 0}h</small>
+                  </td>
+                  <td>
+                    {Number(task.reopenCount || 0) > 0 ? (
+                      <span style={{ color: '#dc2626', fontWeight: 700, fontSize: '0.82rem' }}>
+                        {task.reopenCount}x (-{task.reopenCount * 12} pts)
+                      </span>
+                    ) : (
+                      <span style={{ color: '#6b7280', fontSize: '0.82rem' }}>0</span>
+                    )}
+                  </td>
+                  <td>
                     {task.dueDate ? new Date(task.dueDate).toLocaleDateString() : 'No due date'}
                   </td>
                   <td>
@@ -370,7 +391,7 @@ const TaskMonitoringDashboard = () => {
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                      {String(task.status || '').toLowerCase() !== 'completed' && (
+                      {stLower !== 'completed' && (
                         <button
                           type="button"
                           className="action-btn"
@@ -379,6 +400,17 @@ const TaskMonitoringDashboard = () => {
                           onClick={() => handleAdminStatusChange(task._id, 'completed')}
                         >
                           {updatingTaskId === task._id ? '...' : 'Approve'}
+                        </button>
+                      )}
+                      {canRevert && (
+                        <button
+                          type="button"
+                          className="action-btn"
+                          style={{ background: '#d97706' }}
+                          disabled={updatingTaskId === task._id}
+                          onClick={() => handleAdminStatusChange(task._id, 'pending')}
+                        >
+                          {updatingTaskId === task._id ? '...' : 'Revert'}
                         </button>
                       )}
                       <button 
@@ -390,7 +422,8 @@ const TaskMonitoringDashboard = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+              );
+              })}
             </tbody>
           </table>
           

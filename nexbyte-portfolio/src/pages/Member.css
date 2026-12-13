@@ -1087,3 +1087,88 @@
   text-align: center;
   display: inline-block;
 }
+
+.task-clock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--surface, #f8fafc);
+  border: 1px solid var(--border, #e2e5ea);
+}
+
+.task-clock-bar.is-running {
+  background: #f0f9ff;
+  border-color: #bae6fd;
+}
+
+.task-clock-bar.is-review {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.task-clock-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-clock-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #9ca3af;
+  flex-shrink: 0;
+}
+
+.task-clock-bar.is-running .task-clock-dot {
+  background: #0284c7;
+  animation: clockPulse 1.2s ease-in-out infinite;
+}
+
+.task-clock-bar.is-review .task-clock-dot {
+  background: #d97706;
+}
+
+@keyframes clockPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+.task-clock-state {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--secondary-text, #5e6065);
+}
+
+.task-clock-bar.is-running .task-clock-state {
+  color: #0369a1;
+}
+
+.task-clock-bar.is-review .task-clock-state {
+  color: #b45309;
+}
+
+.task-clock-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  color: var(--primary-text, #1f2023);
+  background: #ffffff;
+  border: 1px solid var(--border, #e2e5ea);
+  border-radius: 6px;
+  padding: 2px 9px;
+}

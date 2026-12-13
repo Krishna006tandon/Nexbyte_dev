@@ -105,6 +105,8 @@ function calculateMemberPerformance(user, tasks, config) {
   let defectCount = 0;
   let defectPenalty = 0;
   let overdueStrikePenalty = 0;
+  let totalReopens = 0;
+  let reopenPenalty = 0;
 
   for (const t of activeTasks) {
     const w = getPriorityWeight(t?.priority);
@@ -135,6 +137,12 @@ function calculateMemberPerformance(user, tasks, config) {
     const strikes = Math.max(0, Number(t?.inProgressOverdueNotifyCount || 0));
     if (strikes > 0) {
       overdueStrikePenalty += strikes * 4;
+    }
+
+    const reopens = Math.max(0, Number(t?.reopenCount || 0));
+    if (reopens > 0) {
+      totalReopens += reopens;
+      reopenPenalty += reopens * 12;
     }
   }
 
@@ -170,7 +178,8 @@ function calculateMemberPerformance(user, tasks, config) {
   else if (completedTasks === 1) consistencyFactor = 0.65;
   else if (completedTasks === 2) consistencyFactor = 0.85;
 
-  const totalPenalties = overduePenalty + latePenalty + defectPenalty + overdueStrikePenalty;
+  const totalPenalties =
+    overduePenalty + latePenalty + defectPenalty + overdueStrikePenalty + reopenPenalty;
   const prePenaltyScore = convexBase * strictEfficiencyFactor * consistencyFactor;
   const rawStrictScore = completedTasks === 0 ? 0 : Math.max(0, prePenaltyScore - totalPenalties);
   const performanceScore = Math.round(Math.max(0, Math.min(100, rawStrictScore)));
@@ -243,6 +252,8 @@ function calculateMemberPerformance(user, tasks, config) {
     overdueCount,
     lateCompletedCount,
     defectCount,
+    totalReopens,
+    reopenPenalty,
     totalPenalties,
     performanceScore,
     multiplierPercent,

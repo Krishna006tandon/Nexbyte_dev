@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
+import { formatClockDuration, getLiveTaskSeconds } from '../utils/taskTime';
 import './ProjectTaskManagement.css';
 
 const ProjectTaskManagement = ({ projectId, projectName, onBack }) => {
@@ -492,6 +493,10 @@ const ProjectTaskManagement = ({ projectId, projectName, onBack }) => {
               <div className="task-info">
                 <h4>{task.task_title || task.title}</h4>
                 <p>{task.task_description || task.description}</p>
+                <small style={{ color: '#5e6065', fontFamily: 'monospace' }}>
+                  Time: {formatClockDuration(getLiveTaskSeconds(task))}
+                  {Number(task.reopenCount || 0) > 0 ? ` • Reverted: ${task.reopenCount}x (-${task.reopenCount * 12} pts)` : ''}
+                </small>
               </div>
               <span
                 className="priority"

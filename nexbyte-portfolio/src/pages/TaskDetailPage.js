@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
+import { formatClockDuration, getLiveTaskSeconds, isActivelyTimedTask } from '../utils/taskTime';
 import './TaskDetailPage.css';
 
 const TaskDetailPage = () => {
@@ -288,6 +289,20 @@ const TaskDetailPage = () => {
                         <div className="meta-item">
                             <span className="meta-label">⏱️ Effort</span>
                             <span className="meta-value">{task.estimated_effort_hours || 0} hours</span>
+                        </div>
+                        <div className="meta-item">
+                            <span className="meta-label">🕒 Active Time Taken</span>
+                            <span className="meta-value" style={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                                {formatClockDuration(getLiveTaskSeconds(task))}
+                                {isActivelyTimedTask(task) ? ' (Running)' : ''}
+                            </span>
+                        </div>
+                        <div className="meta-item">
+                            <span className="meta-label">↩️ Review Reverts</span>
+                            <span className="meta-value" style={{ color: Number(task.reopenCount || 0) > 0 ? '#dc2626' : undefined }}>
+                                {Number(task.reopenCount || 0)}x
+                                {Number(task.reopenCount || 0) > 0 ? ` (-${task.reopenCount * 12} pts)` : ''}
+                            </span>
                         </div>
                         <div className="meta-item">
                             <span className="meta-label">📅 Created</span>

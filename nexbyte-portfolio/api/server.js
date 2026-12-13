@@ -2189,7 +2189,7 @@ app.get('/api/users', auth, admin, async (req, res) => {
     const [users, allTasks, payoutConfig] = await Promise.all([
       User.find().select('-password').lean(),
       Task.find()
-        .select('assignedTo status priority dueDate completedAt inProgressOverdueNotifyCount estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
+        .select('assignedTo status priority dueDate completedAt inProgressOverdueNotifyCount reopenCount estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
         .lean(),
       getOrCreatePayoutConfig(),
     ]);
@@ -2395,7 +2395,7 @@ app.get('/api/profile', auth, async (req, res) => {
 
     const [userTasks, payoutConfig] = await Promise.all([
       Task.find({ assignedTo: user._id })
-        .select('assignedTo status priority dueDate completedAt inProgressOverdueNotifyCount estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
+        .select('assignedTo status priority dueDate completedAt inProgressOverdueNotifyCount reopenCount estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
         .lean(),
       getOrCreatePayoutConfig(),
     ]);
@@ -4570,9 +4570,22 @@ const isCompletedTaskStatus = (s) => {
     const st = normalizeTaskStatus(s);
     return st === 'completed' || st === 'done' || st === 'approved';
 };
+const isSubmittedReviewOrDoneStatus = (s) => {
+    const st = normalizeTaskStatus(s);
+    return st === 'review' || st === 'under review' || st === 'needs review' || st === 'testing' || isCompletedTaskStatus(st);
+};
+const isRevertTargetStatus = (s) => {
+    const st = normalizeTaskStatus(s);
+    return st === 'pending' || st === 'todo' || st === 'to do' || st === 'backlog' || st === 'in-progress' || st === 'in progress' || st === 'defect' || st === 'on-hold' || st === 'on hold';
+};
 
-async function applyTaskStatusTransition(task, nextStatus, now = new Date(), actorId = null) {
+async function applyTaskStatusTransition(task, nextStatus, now = new Date(), actorId = null, options = {}) {
     const prevStatus = task.status;
+
+    if (options.trackAdminRevert && isSubmittedReviewOrDoneStatus(prevStatus) && isRevertTargetStatus(nextStatus)) {
+        task.reopenCount = Number(task.reopenCount || 0) + 1;
+        task.lastReopenedAt = now;
+    }
 
     if (isInProgressTaskStatus(prevStatus) && !isInProgressTaskStatus(nextStatus)) {
         const since = task.lastStatusChangedAt || task.startedAt;
@@ -4736,7 +4749,7 @@ app.put('/api/tasks/bulk-status', auth, admin, async (req, res) => {
 
         const tasks = await Task.find({ _id: { $in: taskIds } });
         for (const task of tasks) {
-            await applyTaskStatusTransition(task, status, new Date(), req.user.id);
+            await applyTaskStatusTransition(task, status, new Date(), req.user.id, { trackAdminRevert: true });
             await task.save();
         }
 
@@ -4803,7 +4816,7 @@ app.put('/api/tasks/:id', auth, admin, async (req, res) => {
         if (dueDate !== undefined) task.dueDate = dueDate || null;
 
         if (status) {
-            await applyTaskStatusTransition(task, status, new Date(), req.user.id);
+            await applyTaskStatusTransition(task, status, new Date(), req.user.id, { trackAdminRevert: true });
         }
 
         await task.save();
@@ -7322,7 +7335,7 @@ app.put('/api/tasks/:id/status', auth, admin, async (req, res) => {
       return res.status(404).json({ message: 'Task not found' });
     }
 
-    await applyTaskStatusTransition(task, status, new Date(), req.user.id);
+    await applyTaskStatusTransition(task, status, new Date(), req.user.id, { trackAdminRevert: true });
     const updatedTask = await task.save();
     await updatedTask.populate('assignedTo', 'email');
     
@@ -7452,7 +7465,7 @@ app.post('/api/admin/users/:userId/credits', auth, admin, async (req, res) => {
 
     const [userTasks, payoutConfig] = await Promise.all([
       Task.find({ assignedTo: user._id })
-        .select('assignedTo status priority dueDate completedAt inProgressOverdueNotifyCount estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
+        .select('assignedTo status priority dueDate completedAt inProgressOverdueNotifyCount reopenCount estimated_effort_hours totalActiveSeconds lastStatusChangedAt startedAt')
         .lean(),
       getOrCreatePayoutConfig(),
     ]);

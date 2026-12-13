@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
+import { isActivelyTimedTask, getLiveTaskSeconds, formatClockDuration } from '../utils/taskTime';
 import './Member.css';
 
 const MEMBER_STATUS_OPTIONS = [
@@ -95,30 +96,29 @@ function computeProgressStats(taskList) {
   };
 }
 
-function isActivelyTimedTask(task) {
+function renderTaskClockBar(task, nowMs) {
   const st = String(task?.status || '').trim().toLowerCase();
-  return st === 'in-progress' || st === 'in progress';
-}
+  const running = isActivelyTimedTask(task);
+  const isReview = st === 'review' || st === 'under review' || st === 'needs review';
+  const isCompleted = COMPLETED_STATUSES.has(st);
+  const clockClass = running ? 'is-running' : isReview ? 'is-review' : '';
+  const stateLabel = running
+    ? 'Clock Running'
+    : isReview
+      ? 'Stopped (Review)'
+      : isCompleted
+        ? 'Completed Time'
+        : 'Clock Paused';
 
-function getLiveTaskSeconds(task, nowMs = Date.now()) {
-  const base = Math.max(0, Number(task?.totalActiveSeconds || 0));
-  if (!isActivelyTimedTask(task)) return base;
-  const since = task?.lastStatusChangedAt || task?.startedAt;
-  if (!since) return base;
-  const sinceMs = new Date(since).getTime();
-  if (Number.isNaN(sinceMs)) return base;
-  return base + Math.max(0, Math.floor((nowMs - sinceMs) / 1000));
-}
-
-function formatDuration(seconds) {
-  const total = Math.max(0, Math.floor(Number(seconds || 0)));
-  if (total === 0) return '0m';
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hrs > 0) return `${hrs}h ${mins}m`;
-  if (mins > 0) return `${mins}m ${secs}s`;
-  return `${secs}s`;
+  return (
+    <div className={`task-clock-bar ${clockClass}`}>
+      <span className="task-clock-left">
+        <span className="task-clock-dot" />
+        <span className="task-clock-state">{stateLabel}</span>
+      </span>
+      <span className="task-clock-readout">{formatClockDuration(getLiveTaskSeconds(task, nowMs))}</span>
+    </div>
+  );
 }
 
 function getStatusColor(status) {
@@ -774,15 +774,18 @@ const Member = () => {
                     {userData?.performanceMetrics && (
                       <p style={{ fontSize: '0.82rem', color: '#5e6065' }}>
                         <strong>Score Breakdown:</strong> Weighted {userData.performanceMetrics.weightedCompletionRate}%
-                        {userData.performanceMetrics.totalPenalties > 0
+                        {userData?.performanceMetrics.totalPenalties > 0
                           ? ` • Penalties: -${userData.performanceMetrics.totalPenalties} pts`
                           : ' • Penalties: 0 pts'}
+                        {userData?.performanceMetrics.totalReopens > 0
+                          ? ` (${userData.performanceMetrics.totalReopens}x Reverted)`
+                          : ''}
                         {userData.performanceMetrics.consistencyFactor < 1
                           ? ` • Min-3 Task Cap: ${Math.round(userData.performanceMetrics.consistencyFactor * 100)}%`
                           : ''}
                       </p>
                     )}
-                    <p><strong>Active Time Logged:</strong> {formatDuration(progressData.totalTrackedSeconds)}</p>
+                    <p><strong>Active Time Logged:</strong> <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{formatClockDuration(tasks.reduce((sum, t) => sum + getLiveTaskSeconds(t, nowMs), 0))}</span></p>
                   </div>
                 </div>
               </div>
@@ -886,22 +889,20 @@ const Member = () => {
                           <p>{task.description}</p>
                         </div>
 
+                        {renderTaskClockBar(task, nowMs)}
+
                         <div className="task-meta">
                           <p>
                             <strong>Due Date:</strong>{' '}
                             {task.dueDate ? new Date(task.dueDate).toLocaleDateString('en-IN') : 'Not set'}
                           </p>
                           <p><strong>Effort:</strong> {task.estimated_effort_hours || 0}h</p>
-                          <p>
-                            <strong>Active Time:</strong>{' '}
-                            {formatDuration(getLiveTaskSeconds(task, nowMs))}
-                            {isActivelyTimedTask(task) && (
-                              <span style={{ color: '#0284c7', fontSize: '0.78rem', marginLeft: '6px' }}>
-                                (Running)
-                              </span>
-                            )}
-                          </p>
                           <p><strong>Reward:</strong> ₹{Number(task.reward_amount_in_INR || 0).toLocaleString('en-IN')}</p>
+                          {Number(task.reopenCount || 0) > 0 && (
+                            <p style={{ color: '#dc2626', fontWeight: 600 }}>
+                              <strong>Reverted:</strong> {task.reopenCount}x (-{task.reopenCount * 12} pts)
+                            </p>
+                          )}
                         </div>
 
                         <div className="task-card-footer">
@@ -961,7 +962,9 @@ const Member = () => {
                     <span className="stat-label">Pending</span>
                   </div>
                   <div className="stat-item">
-                    <span className="stat-value">{formatDuration(progressData.totalTrackedSeconds)}</span>
+                    <span className="stat-value" style={{ fontFamily: 'monospace' }}>
+                      {formatClockDuration(tasks.reduce((sum, t) => sum + getLiveTaskSeconds(t, nowMs), 0))}
+                    </span>
                     <span className="stat-label">Time Logged</span>
                   </div>
                 </div>
@@ -1190,6 +1193,7 @@ const Member = () => {
             </div>
 
             <div className="member-modal-body">
+              {renderTaskClockBar(selectedTask, nowMs)}
               <p className="modal-desc">{selectedTask.description}</p>
 
               <form onSubmit={handleSaveDeliverables} className="deliverables-form">

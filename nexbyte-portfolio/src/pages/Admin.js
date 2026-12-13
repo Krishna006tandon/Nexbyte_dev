@@ -17,6 +17,7 @@ import RoleManagement from './RoleManagement';
 import Modal from '../components/Modal';
 import CertificateAdminPanel from '../components/CertificateAdminPanel';
 import { buildCenteredBrandCrestInvoiceHtml } from '../utils/invoiceTemplate';
+import { formatClockDuration, getLiveTaskSeconds, isActivelyTimedTask } from '../utils/taskTime';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -583,6 +584,8 @@ const Admin = () => {
       overdueCount: Number(pm.overdueCount ?? 0),
       lateCompletedCount: Number(pm.lateCompletedCount ?? 0),
       defectCount: Number(pm.defectCount ?? 0),
+      totalReopens: Number(pm.totalReopens ?? 0),
+      reopenPenalty: Number(pm.reopenPenalty ?? 0),
       multiplierPercent,
       isEligibleForPayout,
       minThresholdPercent,
@@ -3198,6 +3201,7 @@ const Admin = () => {
                         {summary.totalPenalties > 0 && (
                           <div style={{ fontSize: '0.74rem', color: '#ef4444' }}>
                             Penalties: -{summary.totalPenalties} pts
+                            {summary.totalReopens > 0 ? ` (${summary.totalReopens}x revert)` : ''}
                           </div>
                         )}
                       </td>
@@ -4404,7 +4408,7 @@ const Admin = () => {
                           <tr>
                             <th>Member</th>
                             <th>Custom Task</th>
-                            <th>Priority</th>
+                            <th>Time Taken &amp; Reverts</th>
                             <th>Credits</th>
                             <th>Status</th>
                             <th>Action</th>
@@ -4413,7 +4417,9 @@ const Admin = () => {
                         <tbody>
                           {customMemberTasks.map((ct) => {
                             const memberEmail = ct.assignedTo?.email || ct.createdBy?.email || 'Member';
-                            const isCompleted = String(ct.status || '').toLowerCase() === 'completed';
+                            const statusLower = String(ct.status || '').toLowerCase();
+                            const isCompleted = statusLower === 'completed';
+                            const canRevert = ['review', 'under review', 'needs review', 'testing', 'completed', 'done', 'approved'].includes(statusLower);
                             return (
                               <tr key={ct._id}>
                                 <td>
@@ -4425,8 +4431,9 @@ const Admin = () => {
                                   )}
                                 </td>
                                 <td>
-                                  <strong>{ct.title}</strong>
-                                  <div style={{ fontSize: '0.8rem', color: '#6b7280', maxWidth: '320px' }}>
+                                  <strong>{ct.title}</strong>{' '}
+                                  <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>({ct.priority || 'medium'})</span>
+                                  <div style={{ fontSize: '0.8rem', color: '#6b7280', maxWidth: '300px' }}>
                                     {ct.description}
                                   </div>
                                   {ct.prUrl && (
@@ -4440,7 +4447,20 @@ const Admin = () => {
                                     </div>
                                   )}
                                 </td>
-                                <td>{ct.priority || 'medium'}</td>
+                                <td>
+                                  <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: '0.92rem' }}>
+                                    {formatClockDuration(getLiveTaskSeconds(ct))}
+                                    {isActivelyTimedTask(ct) ? ' (Running)' : ''}
+                                  </div>
+                                  <div style={{ fontSize: '0.75rem', color: '#6b7280' }}>
+                                    Est: {ct.estimated_effort_hours || 0}h
+                                  </div>
+                                  {Number(ct.reopenCount || 0) > 0 && (
+                                    <div style={{ fontSize: '0.75rem', color: '#dc2626', fontWeight: 600 }}>
+                                      Reverted: {ct.reopenCount}x (-{ct.reopenCount * 12} pts)
+                                    </div>
+                                  )}
+                                </td>
                                 <td>
                                   <strong>{Number(ct.reward_amount_in_INR || 0).toLocaleString('en-IN')} cr</strong>
                                   <div style={{ fontSize: '0.75rem', color: ct.creditsAwarded ? '#059669' : '#d97706' }}>
@@ -4472,6 +4492,16 @@ const Admin = () => {
                                         onClick={() => handleUpdateCustomTask(ct._id, { status: 'completed' })}
                                       >
                                         {updatingCustomTaskId === ct._id ? '...' : 'Approve & Award'}
+                                      </button>
+                                    )}
+                                    {canRevert && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-warning"
+                                        disabled={updatingCustomTaskId === ct._id}
+                                        onClick={() => handleUpdateCustomTask(ct._id, { status: 'pending' })}
+                                      >
+                                        Revert to Pending
                                       </button>
                                     )}
                                     <button

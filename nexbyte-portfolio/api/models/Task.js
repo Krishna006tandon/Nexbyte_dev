@@ -90,6 +90,13 @@ const TaskSchema = new Schema({
     type: Number,
     default: 0
   },
+  reopenCount: {
+    type: Number,
+    default: 0
+  },
+  lastReopenedAt: {
+    type: Date
+  },
   prUrl: {
     type: String,
     default: ''
