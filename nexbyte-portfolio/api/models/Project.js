@@ -35,6 +35,10 @@ const ProjectSchema = new mongoose.Schema({
     ref: 'Client',
     default: null
   },
+  associatedClients: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Client'
+  }],
   status: {
     type: String,
     enum: ['pending', 'in-progress', 'completed', 'on-hold'],

@@ -677,6 +677,7 @@ const Admin = () => {
     projectDeadline: '',
     clientType: 'non-client',
     associatedClient: '',
+    associatedClients: [],
     monthlyMaintenanceCharge: '',
   });
   const [editingProjectId, setEditingProjectId] = useState(null);
@@ -1408,12 +1409,87 @@ const Admin = () => {
     setClientData({ ...clientData, [e.target.name]: e.target.value });
   };
 
+  const getProjectClientIds = (project) => {
+    if (!project) return [];
+    const list = [];
+    const pushId = (c) => {
+      const id = c?._id || c;
+      if (id && !list.includes(String(id))) list.push(String(id));
+    };
+    pushId(project.associatedClient);
+    if (Array.isArray(project.associatedClients)) {
+      project.associatedClients.forEach(pushId);
+    }
+    return list;
+  };
+
+  const getProjectClientNames = (project) => {
+    if (!project) return [];
+    const seen = new Set();
+    const names = [];
+    const pushClient = (c) => {
+      if (!c) return;
+      const id = String(c._id || c);
+      if (seen.has(id)) return;
+      seen.add(id);
+      if (typeof c === 'object' && c.clientName) {
+        names.push(c.clientName);
+      } else {
+        const matched = clients.find((item) => String(item._id) === id);
+        if (matched?.clientName) names.push(matched.clientName);
+      }
+    };
+    pushClient(project.associatedClient);
+    if (Array.isArray(project.associatedClients)) {
+      project.associatedClients.forEach(pushClient);
+    }
+    return names;
+  };
+
   const handleProjectChange = (e) => {
-    setProjectData({ ...projectData, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+    if (name === 'clientType' && value !== 'client') {
+      setProjectData({
+        ...projectData,
+        clientType: value,
+        associatedClient: '',
+        associatedClients: [],
+      });
+      return;
+    }
+    setProjectData({ ...projectData, [name]: value });
+  };
+
+  const handleProjectClientToggle = (clientId) => {
+    setProjectData((prev) => {
+      const idStr = String(clientId);
+      const current = Array.isArray(prev.associatedClients) ? prev.associatedClients.map(String) : [];
+      const exists = current.includes(idStr);
+      const nextClients = exists ? current.filter((id) => id !== idStr) : [...current, idStr];
+      const nextPrimary =
+        prev.associatedClient && nextClients.includes(String(prev.associatedClient))
+          ? prev.associatedClient
+          : nextClients[0] || '';
+      return {
+        ...prev,
+        associatedClients: nextClients,
+        associatedClient: nextPrimary,
+      };
+    });
   };
 
   const handleAddProject = async (e) => {
     e.preventDefault();
+    setSuccessMessage('');
+    setErrorMessage('');
+    if (
+      projectData.clientType === 'client' &&
+      (!Array.isArray(projectData.associatedClients) || projectData.associatedClients.length === 0) &&
+      !projectData.associatedClient
+    ) {
+      setErrorMessage('Please assign at least one client for a Client Project.');
+      return;
+    }
     const token = localStorage.getItem('token');
     try {
       const url = editingProjectId ? `/api/projects/${editingProjectId}` : '/api/projects';
@@ -1444,18 +1520,22 @@ const Admin = () => {
           projectDeadline: '',
           clientType: 'non-client',
           associatedClient: '',
+          associatedClients: [],
           monthlyMaintenanceCharge: '',
         });
         setTimeout(() => setSuccessMessage(''), 5000);
       } else {
+        setErrorMessage(data.message || 'Failed to save project');
         console.error(data.message);
       }
     } catch (err) {
       console.error(err);
+      setErrorMessage(err.message || 'Failed to save project');
     }
   };
 
   const handleEditProjectClick = (project) => {
+    const assignedIds = getProjectClientIds(project);
     setEditingProjectId(project._id);
     setProjectData({
       projectName: project.projectName || '',
@@ -1464,7 +1544,8 @@ const Admin = () => {
       totalBudget: project.totalBudget || '',
       projectDeadline: project.projectDeadline ? project.projectDeadline.split('T')[0] : '',
       clientType: project.clientType || 'non-client',
-      associatedClient: project.associatedClient?._id || project.associatedClient || '',
+      associatedClient: project.associatedClient?._id || project.associatedClient || assignedIds[0] || '',
+      associatedClients: assignedIds,
       monthlyMaintenanceCharge: project.monthlyMaintenanceCharge || '',
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1590,6 +1671,10 @@ const Admin = () => {
 
       const completedTaskTitles = completedTasks.map(task => task.title || task.task_title).filter(Boolean);
 
+      const selectedProjectObj = billData.project
+        ? projects.find((p) => p._id === billData.project)
+        : null;
+
       const res = await fetch('/api/generate-bill-description', {
         method: 'POST',
         headers: {
@@ -1598,7 +1683,7 @@ const Admin = () => {
         },
         body: JSON.stringify({
           clientName: selectedClient.clientName,
-          projectName: selectedClient.projectName,
+          projectName: selectedProjectObj?.projectName || selectedClient.projectName || 'Project',
           amount: billData.amount,
           tasks: completedTaskTitles,
         }),
@@ -3427,7 +3512,7 @@ const Admin = () => {
                   <input type="email" name="alternateEmail" placeholder="Alternate Email Address (Optional)" value={clientData.alternateEmail} onChange={handleClientChange} />
                   <input type="text" name="phone" placeholder="Phone Number" value={clientData.phone} onChange={handleClientChange} />
                   <input type="text" name="companyAddress" placeholder="Company Address" value={clientData.companyAddress} onChange={handleClientChange} />
-                  <input type="text" name="projectName" placeholder="Project Name" value={clientData.projectName} onChange={handleClientChange} required />
+                  <input type="text" name="projectName" placeholder="Project Name / Scope Label (Optional for Co-Client / Finance)" value={clientData.projectName} onChange={handleClientChange} />
                   <input type="text" name="projectType" placeholder="Project Type" value={clientData.projectType} onChange={handleClientChange} />
                   <textarea name="projectRequirements" placeholder="Project Requirements" value={clientData.projectRequirements} onChange={handleClientChange}></textarea>
                   <input type="date" name="projectDeadline" placeholder="Project Deadline" value={clientData.projectDeadline} onChange={handleClientChange} />
@@ -3532,14 +3617,63 @@ const Admin = () => {
                   </select>
                   {projectData.clientType === 'client' && (
                     <>
-                      <select name="associatedClient" value={projectData.associatedClient} onChange={handleProjectChange} required>
-                        <option value="">Select a Client</option>
-                        {clients.map(client => (
-                          <option key={client._id} value={client._id}>{client.clientName} - {client.projectName}</option>
-                        ))}
-                      </select>
+                      <div style={{ marginBottom: '12px', padding: '12px', border: '1px solid #cbd5e1', borderRadius: '8px', background: '#f8fafc' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                          <strong style={{ fontSize: '0.92rem', color: '#0f172a' }}>
+                            Assign Clients / Co-Clients ({Array.isArray(projectData.associatedClients) ? projectData.associatedClients.length : 0} selected)
+                          </strong>
+                          <span style={{ fontSize: '0.78rem', color: '#475569' }}>
+                            Checked clients get full access (SRS, Milestones, Deliverables, Bills &amp; Meetings) ONLY for this project.
+                          </span>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '8px', maxHeight: '190px', overflowY: 'auto', padding: '4px 0' }}>
+                          {clients.map((client) => {
+                            const selectedIds = Array.isArray(projectData.associatedClients) ? projectData.associatedClients.map(String) : [];
+                            const isChecked = selectedIds.includes(String(client._id));
+                            return (
+                              <label
+                                key={client._id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                  padding: '8px 10px',
+                                  borderRadius: '6px',
+                                  border: isChecked ? '1px solid #0284c7' : '1px solid #e2e8f0',
+                                  background: isChecked ? '#e0f2fe' : '#ffffff',
+                                  cursor: 'pointer',
+                                  fontSize: '0.86rem',
+                                  color: '#0f172a',
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => handleProjectClientToggle(client._id)}
+                                  style={{ width: 'auto', margin: 0 }}
+                                />
+                                <span>
+                                  <strong>{client.clientName}</strong>
+                                  <span style={{ display: 'block', fontSize: '0.76rem', color: '#475569' }}>
+                                    {client.email || client.projectName || 'Client Account'}
+                                  </span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                          {clients.length === 0 && (
+                            <span style={{ fontSize: '0.85rem', color: '#64748b' }}>No client accounts found yet.</span>
+                          )}
+                        </div>
+                      </div>
                       <input type="number" name="monthlyMaintenanceCharge" placeholder="Monthly Maintenance Charge" value={projectData.monthlyMaintenanceCharge} onChange={handleProjectChange} />
                     </>
+                  )}
+                  {errorMessage && location.pathname === '/admin/projects' && (
+                    <p className="resource-message error">{errorMessage}</p>
+                  )}
+                  {successMessage && location.pathname === '/admin/projects' && (
+                    <p className="resource-message success">{successMessage}</p>
                   )}
                   <div style={{ display: 'flex', gap: '10px' }}>
                     <button type="submit" className="btn btn-primary">{editingProjectId ? 'Update Project' : 'Add Project'}</button>
@@ -3548,7 +3682,7 @@ const Admin = () => {
                         setEditingProjectId(null);
                         setProjectData({
                           projectName: '', projectType: '', projectDescription: '', totalBudget: '',
-                          projectDeadline: '', clientType: 'non-client', associatedClient: '', monthlyMaintenanceCharge: ''
+                          projectDeadline: '', clientType: 'non-client', associatedClient: '', associatedClients: [], monthlyMaintenanceCharge: ''
                         });
                       }}>Cancel Edit</button>
                     )}
@@ -3581,10 +3715,29 @@ const Admin = () => {
                       <td>{project.monthlyMaintenanceCharge || 0}</td>
                       <td>{project.projectDeadline ? new Date(project.projectDeadline).toLocaleDateString() : 'N/A'}</td>
                       <td>
-                        {project.associatedClient ? 
-                          (project.associatedClient.clientName || 'Client') : 
-                          'N/A'
-                        }
+                        {(() => {
+                          const clientNames = getProjectClientNames(project);
+                          return clientNames.length > 0 ? (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                              {clientNames.map((name, idx) => (
+                                <span
+                                  key={idx}
+                                  style={{
+                                    display: 'inline-block',
+                                    padding: '2px 8px',
+                                    borderRadius: '999px',
+                                    fontSize: '0.78rem',
+                                    background: '#e0f2fe',
+                                    color: '#0369a1',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {name}
+                                </span>
+                              ))}
+                            </div>
+                          ) : 'N/A';
+                        })()}
                       </td>
                       <td>
                         <div>
@@ -3667,14 +3820,40 @@ const Admin = () => {
                     <select name="client" onChange={handleBillChange} value={billData.client} required>
                       <option value="">Select a Client</option>
                       {clients.map(client => (
-                        <option key={client._id} value={client._id}>{client.clientName} - {client.projectName}</option>
+                        <option key={client._id} value={client._id}>
+                          {client.clientName}{client.projectName ? ` - ${client.projectName}` : ''} ({client.email})
+                        </option>
                       ))}
                     </select>
                     <select name="project" onChange={handleBillChange} value={billData.project || ''}>
-                      <option value="">Select a Project (Optional)</option>
-                      {projects.map(project => (
-                        <option key={project._id} value={project._id}>{project.projectName}</option>
-                      ))}
+                      <option value="">Select a Project (Recommended for Multi-Client Scoping)</option>
+                      {(() => {
+                        if (!billData.client) {
+                          return projects.map((project) => (
+                            <option key={project._id} value={project._id}>{project.projectName}</option>
+                          ));
+                        }
+                        const assigned = projects.filter((p) => getProjectClientIds(p).includes(String(billData.client)));
+                        const others = projects.filter((p) => !getProjectClientIds(p).includes(String(billData.client)));
+                        return (
+                          <>
+                            {assigned.length > 0 && (
+                              <optgroup label="Assigned Projects for Selected Client">
+                                {assigned.map((p) => (
+                                  <option key={p._id} value={p._id}>{p.projectName}</option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {others.length > 0 && (
+                              <optgroup label="Other Projects">
+                                {others.map((p) => (
+                                  <option key={p._id} value={p._id}>{p.projectName}</option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </>
+                        );
+                      })()}
                     </select>
                     <input type="number" name="amount" placeholder="Amount" value={billData.amount} onChange={handleBillChange} required />
                     <input type="date" name="dueDate" placeholder="Due Date" value={billData.dueDate} onChange={handleBillChange} required />
@@ -3747,7 +3926,14 @@ const Admin = () => {
                                   <p>Total Paid: ₹{bill.paidAmount || 0}</p>
                                   <p>Remaining: ₹{Math.max((bill.amount || 0) - (bill.paidAmount || 0), 0)}</p>
                                 </td>
-                                <td>{bill.description}</td>
+                                <td>
+                                  {bill.project?.projectName && (
+                                    <div style={{ fontWeight: 600, marginBottom: '4px', color: '#0369a1' }}>
+                                      Project: {bill.project.projectName}
+                                    </div>
+                                  )}
+                                  {bill.description}
+                                </td>
                                 <td>{new Date(bill.dueDate).toLocaleDateString()}</td>
                                 <td>{bill.status}</td>
                                 <td>
@@ -4052,8 +4238,8 @@ const Admin = () => {
                     {projects
                       .filter((p) => {
                         if (!clientMeetingData.client) return true;
-                        const associatedId = p.associatedClient?._id || p.associatedClient;
-                        return !associatedId || String(associatedId) === String(clientMeetingData.client);
+                        const assignedIds = getProjectClientIds(p);
+                        return assignedIds.length === 0 || assignedIds.includes(String(clientMeetingData.client));
                       })
                       .map((p) => (
                         <option key={p._id} value={p._id}>

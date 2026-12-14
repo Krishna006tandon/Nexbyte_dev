@@ -920,6 +920,7 @@ app.post('/api/admin/leads/:id/convert-to-client', auth, admin, async (req, res)
       projectDeadline: deadline,
       clientType: 'client',
       associatedClient: clientDoc._id,
+      associatedClients: [clientDoc._id],
       status: 'pending',
       milestone: 'Planning',
       milestoneHistory: [{ milestone: 'Planning', date: new Date() }],
@@ -1037,10 +1038,12 @@ const resolveBillProjectName = async (bill, clientData) => {
 };
 
 const buildBillEmailHtml = ({ greetingName, introText, bill, projectName, extraHtml = '' }) => {
+  const isExplicitUnpaid = String(bill.status || 'Unpaid').trim().toLowerCase() === 'unpaid';
   const totalBill = Number(bill.amount || 0);
-  const totalPaid = Number(bill.paidAmount || 0);
-  const currentPaid =
-    bill.currentPaid !== undefined && bill.currentPaid !== null
+  const totalPaid = isExplicitUnpaid ? 0 : Number(bill.paidAmount || 0);
+  const currentPaid = isExplicitUnpaid
+    ? 0
+    : bill.currentPaid !== undefined && bill.currentPaid !== null
       ? Number(bill.currentPaid || 0)
       : totalPaid;
   const remainingAmount = Math.max(totalBill - totalPaid, 0);
@@ -1081,11 +1084,48 @@ const buildInvoiceEmailAttachments = async ({ bill, clientData, projectName, upl
       },
     ];
   }
+  let enrichedBill = bill;
+  if ((!bill.paymentHistory || !bill.futurePayments) && (bill.project || bill.client)) {
+    try {
+      const siblingBills = await Bill.find({
+        ...(bill.project ? { project: bill.project } : { client: bill.client }),
+        _id: { $ne: bill._id },
+      })
+        .sort({ billDate: 1, createdAt: 1 })
+        .lean();
+
+      const paymentHistory = siblingBills
+        .filter((b) => String(b.status || '').toLowerCase() === 'paid' || Number(b.paidAmount || 0) > 0)
+        .map((b) => ({
+          label: b.description || 'Paid Milestone',
+          date: b.billDate || b.updatedAt || b.createdAt,
+          amount: Number(b.paidAmount || b.amount || 0),
+        }));
+
+      const futurePayments = siblingBills
+        .filter((b) => String(b.status || '').toLowerCase() !== 'paid' && Number(b.amount || 0) > Number(b.paidAmount || 0))
+        .map((b) => ({
+          label: b.description || 'Upcoming Milestone',
+          dueDate: b.dueDate,
+          amount: Math.max(Number(b.amount || 0) - Number(b.paidAmount || 0), 0),
+        }));
+
+      const baseObj = typeof bill.toObject === 'function' ? bill.toObject() : { ...bill };
+      enrichedBill = {
+        ...baseObj,
+        paymentHistory: bill.paymentHistory || paymentHistory,
+        futurePayments: bill.futurePayments || futurePayments,
+      };
+    } catch (err) {
+      console.warn('Could not load sibling bills for invoice PDF:', err.message);
+    }
+  }
+
   const pdfBuffer = await generateInvoicePdfBuffer({
-    bill,
+    bill: enrichedBill,
     client: clientData,
     projectName,
-    items: bill.items,
+    items: enrichedBill.items,
   });
   if (!pdfBuffer || pdfBuffer.length === 0) {
     console.warn(`Invoice PDF buffer empty for bill ${bill._id}`);
@@ -1099,6 +1139,120 @@ const buildInvoiceEmailAttachments = async ({ bill, clientData, projectName, upl
       contentDisposition: 'attachment',
     },
   ];
+};
+
+const normalizeProjectClientIds = ({ clientType, associatedClient, associatedClients }) => {
+  if (clientType !== 'client') {
+    return { associatedClient: null, associatedClients: [] };
+  }
+
+  const primaryIdRaw =
+    associatedClient && typeof associatedClient === 'object'
+      ? associatedClient._id
+      : associatedClient;
+  const primaryId = primaryIdRaw ? String(primaryIdRaw).trim() : '';
+
+  const hasExplicitArray = Array.isArray(associatedClients);
+  const rawList = hasExplicitArray
+    ? associatedClients
+    : typeof associatedClients === 'string' && associatedClients.trim()
+      ? associatedClients.split(',').map((s) => s.trim())
+      : primaryId
+        ? [primaryId]
+        : [];
+
+  const uniqueIds = [];
+  const seen = new Set();
+  for (const item of rawList) {
+    const idStr =
+      item && typeof item === 'object'
+        ? String(item._id || '').trim()
+        : String(item || '').trim();
+    if (!idStr || seen.has(idStr)) continue;
+    seen.add(idStr);
+    uniqueIds.push(idStr);
+  }
+
+  const resolvedPrimary =
+    primaryId && seen.has(primaryId) ? primaryId : uniqueIds[0] || null;
+
+  return {
+    associatedClient: resolvedPrimary,
+    associatedClients: uniqueIds,
+  };
+};
+
+const clientProjectFilter = (clientId) => ({
+  $or: [{ associatedClient: clientId }, { associatedClients: clientId }],
+});
+
+const isClientAssignedToProject = (project, clientId) => {
+  if (!project || !clientId) return false;
+  const target = String(clientId);
+  const primary = project.associatedClient?._id || project.associatedClient;
+  if (primary && String(primary) === target) return true;
+  if (Array.isArray(project.associatedClients)) {
+    return project.associatedClients.some((c) => String(c?._id || c) === target);
+  }
+  return false;
+};
+
+const getClientAccessibleProjectIds = async (clientId) => {
+  if (!clientId) return [];
+  const docs = await Project.find(clientProjectFilter(clientId)).select('_id').lean();
+  return docs.map((d) => d._id);
+};
+
+const canClientAccessBill = async (bill, clientId) => {
+  if (!bill || !clientId) return false;
+  const billClientId = bill.client?._id || bill.client;
+  if (billClientId && String(billClientId) === String(clientId)) return true;
+  const billProjectId = bill.project?._id || bill.project;
+  if (!billProjectId) return false;
+  const projectDoc = await Project.findById(billProjectId)
+    .select('associatedClient associatedClients')
+    .lean();
+  return isClientAssignedToProject(projectDoc, clientId);
+};
+
+const getProjectCoClientRecipients = async ({ projectId, primaryClientDoc }) => {
+  const recipients = [];
+  const seenEmails = new Set();
+  const pushEmail = (val) => {
+    const normalized = String(val || '').trim();
+    if (!normalized) return;
+    const key = normalized.toLowerCase();
+    if (seenEmails.has(key)) return;
+    seenEmails.add(key);
+    recipients.push(normalized);
+  };
+  pushEmail(primaryClientDoc?.email);
+  pushEmail(primaryClientDoc?.alternateEmail);
+
+  if (projectId) {
+    try {
+      const proj = await Project.findById(projectId)
+        .select('associatedClient associatedClients')
+        .populate('associatedClient', 'email alternateEmail')
+        .populate('associatedClients', 'email alternateEmail')
+        .lean();
+      if (proj) {
+        const linked = [
+          proj.associatedClient,
+          ...(Array.isArray(proj.associatedClients) ? proj.associatedClients : []),
+        ];
+        for (const c of linked) {
+          if (c && typeof c === 'object') {
+            pushEmail(c.email);
+            pushEmail(c.alternateEmail);
+          }
+        }
+      }
+    } catch {
+      // Fall back to primary client email
+    }
+  }
+  return recipients;
 };
 
 const callRazorpayApi = async (endpoint, payload) => {
@@ -1865,6 +2019,7 @@ app.post('/api/register', async (req, res) => {
         projectDeadline: resolvedDeadline,
         clientType: 'client',
         associatedClient: client._id,
+        associatedClients: [client._id],
         status: 'pending',
         milestone: 'Planning',
         milestoneHistory: [{ milestone: 'Planning', date: new Date() }],
@@ -2441,9 +2596,13 @@ app.get('/api/user/notifications', auth, async (req, res) => {
         });
       }
     } else if (role === 'client') {
+      const accessibleProjectIds = await getClientAccessibleProjectIds(req.user.id);
+      const billFilter = accessibleProjectIds.length > 0
+        ? { $or: [{ client: req.user.id }, { project: { $in: accessibleProjectIds } }], status: { $ne: 'Paid' } }
+        : { client: req.user.id, status: { $ne: 'Paid' } };
       const [unpaidBills, latestProject] = await Promise.all([
-        Bill.countDocuments({ client: req.user.id, status: { $ne: 'Paid' } }),
-        Project.findOne({ associatedClient: req.user.id }).sort({ updatedAt: -1 }).lean(),
+        Bill.countDocuments(billFilter),
+        Project.findOne(clientProjectFilter(req.user.id)).sort({ updatedAt: -1 }).lean(),
       ]);
       if (unpaidBills > 0) {
         items.push({
@@ -3026,6 +3185,7 @@ app.put('/api/client/project-brief', auth, client, async (req, res) => {
         projectDeadline: clientDoc.projectDeadline || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
         clientType: 'client',
         associatedClient: clientDoc._id,
+        associatedClients: [clientDoc._id],
         status: 'pending',
         milestone: 'Planning',
         milestoneHistory: [{ milestone: 'Planning', date: new Date() }],
@@ -3109,7 +3269,7 @@ app.post('/api/client/projects/:projectId/milestone-feedback', auth, client, asy
 
     const project = await Project.findById(req.params.projectId);
     if (!project) return res.status(404).json({ message: 'Project not found' });
-    if (!project.associatedClient || project.associatedClient.toString() !== req.user.id) {
+    if (!isClientAssignedToProject(project, req.user.id)) {
       return res.status(403).json({ message: 'Access denied for this project' });
     }
 
@@ -3219,18 +3379,27 @@ app.post('/api/projects', auth, admin, async (req, res) => {
     projectDeadline,
     clientType,
     associatedClient,
+    associatedClients,
     monthlyMaintenanceCharge
   } = req.body;
 
   try {
+    const resolvedClientType = clientType || 'non-client';
+    const normalizedClients = normalizeProjectClientIds({
+      clientType: resolvedClientType,
+      associatedClient,
+      associatedClients,
+    });
+
     const newProject = new Project({
       projectName,
       projectType,
       projectDescription,
       totalBudget,
       projectDeadline,
-      clientType: clientType || 'non-client',
-      associatedClient: clientType === 'client' ? associatedClient : null,
+      clientType: resolvedClientType,
+      associatedClient: normalizedClients.associatedClient,
+      associatedClients: normalizedClients.associatedClients,
       monthlyMaintenanceCharge: monthlyMaintenanceCharge || 0
     });
 
@@ -3238,7 +3407,8 @@ app.post('/api/projects', auth, admin, async (req, res) => {
     
     // Populate client data if it's a client project
     const populatedProject = await Project.findById(newProject._id)
-      .populate('associatedClient', 'clientName projectName email');
+      .populate('associatedClient', 'clientName projectName email')
+      .populate('associatedClients', 'clientName projectName email');
 
     res.json(populatedProject);
   } catch (err) {
@@ -3254,6 +3424,7 @@ app.get('/api/projects', auth, admin, async (req, res) => {
   try {
     const projects = await Project.find()
       .populate('associatedClient', 'clientName projectName email')
+      .populate('associatedClients', 'clientName projectName email')
       .sort({ createdAt: -1 });
     res.json(projects);
   } catch (err) {
@@ -3270,6 +3441,7 @@ app.get('/api/projects/all', auth, admin, async (req, res) => {
     console.log('Fetching projects for task generator...');
     const projects = await Project.find()
       .populate('associatedClient', 'clientName projectName email')
+      .populate('associatedClients', 'clientName projectName email')
       .sort({ createdAt: -1 });
     
     console.log('Found projects:', projects.length);
@@ -3307,7 +3479,8 @@ app.get('/api/projects/all', auth, admin, async (req, res) => {
 app.get('/api/projects/:id', auth, admin, async (req, res) => {
   try {
     const project = await Project.findById(req.params.id)
-      .populate('associatedClient', 'clientName projectName email');
+      .populate('associatedClient', 'clientName projectName email')
+      .populate('associatedClients', 'clientName projectName email');
     
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
@@ -3333,8 +3506,16 @@ app.put('/api/projects/:id', auth, admin, async (req, res) => {
       projectDeadline,
       clientType,
       associatedClient,
+      associatedClients,
       monthlyMaintenanceCharge
     } = req.body;
+
+    const resolvedClientType = clientType || 'non-client';
+    const normalizedClients = normalizeProjectClientIds({
+      clientType: resolvedClientType,
+      associatedClient,
+      associatedClients,
+    });
 
     const projectFields = {
       projectName,
@@ -3342,8 +3523,9 @@ app.put('/api/projects/:id', auth, admin, async (req, res) => {
       projectDescription,
       totalBudget,
       projectDeadline,
-      clientType: clientType || 'non-client',
-      associatedClient: clientType === 'client' ? associatedClient : null,
+      clientType: resolvedClientType,
+      associatedClient: normalizedClients.associatedClient,
+      associatedClients: normalizedClients.associatedClients,
       monthlyMaintenanceCharge: monthlyMaintenanceCharge || 0
     };
 
@@ -3351,7 +3533,9 @@ app.put('/api/projects/:id', auth, admin, async (req, res) => {
       req.params.id,
       { $set: projectFields },
       { new: true }
-    ).populate('associatedClient', 'clientName projectName email');
+    )
+      .populate('associatedClient', 'clientName projectName email')
+      .populate('associatedClients', 'clientName projectName email');
 
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
@@ -3467,10 +3651,16 @@ app.post('/api/bills', auth, admin, uploadDocument.single('invoiceFile'), async 
         uploadedFile: req.file,
       });
 
+      const recipients = await getProjectCoClientRecipients({
+        projectId: newBill.project,
+        primaryClientDoc: clientData,
+      });
+
       mailResult = await sendMailSafe(
         {
           from: getFromAddress('NexByte'),
-          to: clientData.email,
+          to: recipients[0] || clientData.email,
+          ...(recipients.length > 1 ? { cc: recipients.slice(1).join(', ') } : {}),
           subject: `Invoice Generated - ${projectName}`,
           html: buildBillEmailHtml({
             greetingName: clientData.contactPerson || clientData.clientName,
@@ -3554,9 +3744,10 @@ app.post('/api/bills/:billId/send-email', auth, admin, uploadDocument.single('in
       uploadedFile: effectiveUploadedFile,
     });
 
-    const recipients = [clientData.email, clientData.alternateEmail]
-      .map((e) => String(e || '').trim())
-      .filter((e, idx, arr) => e && arr.indexOf(e) === idx);
+    const recipients = await getProjectCoClientRecipients({
+      projectId: bill.project,
+      primaryClientDoc: clientData,
+    });
 
     const customSubject = String(req.body?.subject || '').trim();
     const customIntro = String(req.body?.introText || '').trim();
@@ -3648,8 +3839,13 @@ app.get('/api/bills/client/:clientId', auth, client, async (req, res) => {
     if (req.params.clientId !== req.user.id) {
       return res.status(403).json({ message: 'Access denied' });
     }
-    const bills = await Bill.find({ client: req.params.clientId })
-      .populate('project', 'projectName')
+    const accessibleProjectIds = await getClientAccessibleProjectIds(req.params.clientId);
+    const billFilter = accessibleProjectIds.length > 0
+      ? { $or: [{ client: req.params.clientId }, { project: { $in: accessibleProjectIds } }] }
+      : { client: req.params.clientId };
+    const bills = await Bill.find(billFilter)
+      .populate('project', 'projectName totalBudget')
+      .populate('client', 'clientName projectName email')
       .sort({ billDate: -1 });
     res.json(bills);
   } catch (err) {
@@ -3712,14 +3908,19 @@ app.put('/api/bills/:billId', auth, admin, async (req, res) => {
 
     const shouldDeferEmail = deferEmail === true || deferEmail === 'true';
     if (!shouldDeferEmail && (bill.status === 'Paid' || Number(bill.currentPaid || 0) > 0)) {
-      const clientData = await Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress');
+      const clientData = await Client.findById(bill.client).select('clientName contactPerson email alternateEmail projectName billingAddress');
       if (clientData?.email) {
         const projectName = await resolveBillProjectName(bill, clientData);
         const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
+        const recipients = await getProjectCoClientRecipients({
+          projectId: bill.project,
+          primaryClientDoc: clientData,
+        });
         await sendMailSafe(
           {
             from: getFromAddress('NexByte'),
-            to: clientData.email,
+            to: recipients[0] || clientData.email,
+            ...(recipients.length > 1 ? { cc: recipients.slice(1).join(', ') } : {}),
             subject: `Updated Invoice (${bill.status}) - ${projectName}`,
             html: buildBillEmailHtml({
               greetingName: clientData.contactPerson || clientData.clientName,
@@ -3734,7 +3935,9 @@ app.put('/api/bills/:billId', auth, admin, async (req, res) => {
       }
     }
 
-    const populatedBill = await bill.populate('client', 'clientName projectName totalBudget');
+    const populatedBill = await Bill.findById(bill._id)
+      .populate('client', 'clientName projectName totalBudget')
+      .populate('project', 'projectName');
     res.json(populatedBill);
   } catch (err) {
     console.error(err.message);
@@ -3757,7 +3960,8 @@ app.post('/api/bills/:billId/razorpay-order', auth, client, async (req, res) => 
       return res.status(404).json({ message: 'Bill not found' });
     }
 
-    if (bill.client.toString() !== req.user.id) {
+    const allowed = await canClientAccessBill(bill, req.user.id);
+    if (!allowed) {
       return res.status(401).json({ message: 'Not authorized' });
     }
 
@@ -3814,7 +4018,8 @@ app.post('/api/bills/:billId/verify-razorpay-payment', auth, client, async (req,
       return res.status(404).json({ message: 'Bill not found' });
     }
 
-    if (bill.client.toString() !== req.user.id) {
+    const allowed = await canClientAccessBill(bill, req.user.id);
+    if (!allowed) {
       return res.status(401).json({ message: 'Not authorized' });
     }
 
@@ -3827,7 +4032,9 @@ app.post('/api/bills/:billId/verify-razorpay-payment', auth, client, async (req,
     }
 
     if (orderEntry.status === 'paid') {
-      const populatedBill = await Bill.findById(bill._id).populate('client', 'clientName projectName totalBudget');
+      const populatedBill = await Bill.findById(bill._id)
+        .populate('client', 'clientName projectName totalBudget')
+        .populate('project', 'projectName totalBudget');
       return res.json(populatedBill);
     }
 
@@ -3855,17 +4062,24 @@ app.post('/api/bills/:billId/verify-razorpay-payment', auth, client, async (req,
     await bill.save();
 
     const [populatedBill, clientData] = await Promise.all([
-      Bill.findById(bill._id).populate('client', 'clientName projectName totalBudget'),
-      Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress'),
+      Bill.findById(bill._id)
+        .populate('client', 'clientName projectName totalBudget')
+        .populate('project', 'projectName totalBudget'),
+      Client.findById(bill.client).select('clientName contactPerson email alternateEmail projectName billingAddress'),
     ]);
 
     if (clientData?.email) {
       const projectName = await resolveBillProjectName(bill, clientData);
       const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
+      const recipients = await getProjectCoClientRecipients({
+        projectId: bill.project,
+        primaryClientDoc: clientData,
+      });
       await sendMailSafe(
         {
           from: getFromAddress('NexByte'),
-          to: clientData.email,
+          to: recipients[0] || clientData.email,
+          ...(recipients.length > 1 ? { cc: recipients.slice(1).join(', ') } : {}),
           subject: `Payment Successful - ${projectName}`,
           html: buildBillEmailHtml({
             greetingName: clientData.contactPerson || clientData.clientName,
@@ -3901,8 +4115,9 @@ app.put('/api/bills/:billId/confirm', auth, client, async (req, res) => {
       return res.status(404).json({ message: 'Bill not found' });
     }
 
-    // Check if the bill belongs to the authenticated client
-    if (bill.client.toString() !== req.user.id) {
+    // Check if the bill belongs to the authenticated client or their assigned project
+    const allowed = await canClientAccessBill(bill, req.user.id);
+    if (!allowed) {
       return res.status(401).json({ message: 'Not authorized' });
     }
 
@@ -3911,13 +4126,18 @@ app.put('/api/bills/:billId/confirm', auth, client, async (req, res) => {
     await bill.save();
 
     // Find client to get email
-    const clientData = await Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress');
+    const clientData = await Client.findById(bill.client).select('clientName contactPerson email alternateEmail projectName billingAddress');
     if (clientData && clientData.email) {
       const projectName = await resolveBillProjectName(bill, clientData);
       const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
+      const recipients = await getProjectCoClientRecipients({
+        projectId: bill.project,
+        primaryClientDoc: clientData,
+      });
       const mailOptions = {
         from: getFromAddress('NexByte'),
-        to: clientData.email,
+        to: recipients[0] || clientData.email,
+        ...(recipients.length > 1 ? { cc: recipients.slice(1).join(', ') } : {}),
         subject: `Payment Confirmation Received - ${projectName}`,
         html: buildBillEmailHtml({
           greetingName: clientData.contactPerson || clientData.clientName,
@@ -3980,14 +4200,19 @@ app.put('/api/bills/:billId/approve-payment', auth, admin, async (req, res) => {
     await bill.save();
 
     const shouldDeferEmail = deferEmail === true || deferEmail === 'true';
-    const clientData = await Client.findById(bill.client).select('clientName contactPerson email projectName billingAddress');
+    const clientData = await Client.findById(bill.client).select('clientName contactPerson email alternateEmail projectName billingAddress');
     if (!shouldDeferEmail && clientData?.email) {
       const projectName = await resolveBillProjectName(bill, clientData);
       const attachments = await buildInvoiceEmailAttachments({ bill, clientData, projectName });
+      const recipients = await getProjectCoClientRecipients({
+        projectId: bill.project,
+        primaryClientDoc: clientData,
+      });
       await sendMailSafe(
         {
           from: getFromAddress('NexByte'),
-          to: clientData.email,
+          to: recipients[0] || clientData.email,
+          ...(recipients.length > 1 ? { cc: recipients.slice(1).join(', ') } : {}),
           subject: `Payment Approved & Updated Invoice - ${projectName}`,
           html: buildBillEmailHtml({
             greetingName: clientData.contactPerson || clientData.clientName,
@@ -5247,7 +5472,7 @@ app.get('/api/clients/:clientId/milestone', auth, async (req, res) => {
       return res.status(404).json({ message: 'Client not found' });
     }
 
-    const relatedProjects = await Project.find({ associatedClient: clientId }).select('_id');
+    const relatedProjects = await Project.find(clientProjectFilter(clientId)).select('_id');
     const relatedProjectIds = relatedProjects.map((project) => project._id);
     const taskQuery = relatedProjectIds.length > 0
       ? {
@@ -6212,9 +6437,10 @@ app.get('/api/intern/group-meetings', verifyIntern, async (req, res) => {
 
 // Helper: send Google Meet invitation or reminder email with full meeting details to a client
 async function sendClientMeetingEmail({ meeting, clientDoc, projectDoc, isReminder = false, customNote = '' }) {
-  const recipientEmails = [clientDoc?.email, clientDoc?.alternateEmail]
-    .map((e) => String(e || '').trim())
-    .filter((e, idx, arr) => e && arr.indexOf(e) === idx);
+  const recipientEmails = await getProjectCoClientRecipients({
+    projectId: projectDoc?._id || meeting?.project,
+    primaryClientDoc: clientDoc,
+  });
 
   if (recipientEmails.length === 0) {
     return { success: false, error: 'Client has no email address' };
@@ -6494,7 +6720,11 @@ app.delete('/api/client-meetings/:id', auth, admin, async (req, res) => {
 // Get meetings for the authenticated client
 app.get('/api/client/meetings', auth, client, async (req, res) => {
   try {
-    const meetings = await ClientMeeting.find({ client: req.user.id })
+    const accessibleProjectIds = await getClientAccessibleProjectIds(req.user.id);
+    const meetingFilter = accessibleProjectIds.length > 0
+      ? { $or: [{ client: req.user.id }, { project: { $in: accessibleProjectIds } }] }
+      : { client: req.user.id };
+    const meetings = await ClientMeeting.find(meetingFilter)
       .populate('project', 'projectName')
       .sort({ scheduledAt: -1, createdAt: -1 });
     res.json(meetings);
@@ -7945,7 +8175,10 @@ app.get('/api/clients/:clientId/projects', auth, async (req, res) => {
     if (req.user.role !== 'admin' && req.user.id !== req.params.clientId) {
       return res.status(403).json({ message: 'Access denied' });
     }
-    const projects = await Project.find({ associatedClient: req.params.clientId }).sort({ createdAt: -1 });
+    const projects = await Project.find(clientProjectFilter(req.params.clientId))
+      .populate('associatedClient', 'clientName projectName email')
+      .populate('associatedClients', 'clientName projectName email')
+      .sort({ createdAt: -1 });
     res.json(projects);
   } catch (err) {
     console.error('Error fetching client projects:', err);

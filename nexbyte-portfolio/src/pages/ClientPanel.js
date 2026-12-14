@@ -347,9 +347,9 @@ const ClientPanel = () => {
           'x-auth-token': token,
         },
         body: JSON.stringify({
-          projectName: briefForm.projectName || data?.clientData?.project,
-          projectType: briefForm.projectType || data?.clientData?.projectType,
-          requirements: briefForm.projectRequirements || data?.clientData?.projectRequirements,
+          projectName: briefForm.projectName || projects[0]?.projectName || data?.clientData?.project,
+          projectType: briefForm.projectType || projects[0]?.projectType || data?.clientData?.projectType,
+          requirements: briefForm.projectRequirements || projects[0]?.projectDescription || data?.clientData?.projectRequirements,
           targetUsers: srsDraftInput.targetUsers,
           keyFeatures: srsDraftInput.keyFeatures,
         }),
@@ -372,7 +372,7 @@ const ClientPanel = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(data?.clientData?.project || 'project').replace(/\s+/g, '_')}_SRS_Draft.md`;
+    a.download = `${(briefForm.projectName || projects[0]?.projectName || data?.clientData?.project || 'project').replace(/\s+/g, '_')}_SRS_Draft.md`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -415,7 +415,7 @@ const ClientPanel = () => {
           </div>
         </div>
         <p><strong>Received From:</strong> ${data?.clientData?.contactPerson} (${data?.clientData?.name})</p>
-        <p><strong>Project:</strong> ${data?.clientData?.project}</p>
+        <p><strong>Project:</strong> ${bill.project?.projectName || data?.clientData?.project || 'Project'}</p>
         <p><strong>Description:</strong> ${bill.description || 'Project Milestone Payment'}</p>
         <p><strong>Total Bill Amount:</strong> ₹${Number(bill.amount || 0).toFixed(2)}</p>
         <p><strong>Amount Paid:</strong> ₹${Number(bill.paidAmount || 0).toFixed(2)}</p>
@@ -600,7 +600,14 @@ const ClientPanel = () => {
 
         return (
         <div key={project._id} style={{ marginBottom: '30px', padding: '20px', border: '1px solid #30363d', borderRadius: '8px', backgroundColor: '#161b22' }}>
-          <h2>Project: {project.projectName}</h2>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <h2 style={{ margin: 0 }}>Project: {project.projectName}</h2>
+            {Array.isArray(project.associatedClients) && project.associatedClients.length > 1 && (
+              <span style={{ fontSize: '0.8rem', padding: '4px 10px', borderRadius: '999px', background: 'rgba(88, 166, 255, 0.14)', color: '#58a6ff', border: '1px solid rgba(88, 166, 255, 0.35)' }}>
+                Shared with: {project.associatedClients.map((c) => c?.clientName).filter(Boolean).join(', ') || `${project.associatedClients.length} clients`}
+              </span>
+            )}
+          </div>
           <div style={{ display: 'flex', gap: '20px', marginBottom: '20px', flexWrap: 'wrap' }}>
              <div style={{ background: '#21262d', padding: '15px', borderRadius: '8px', flex: 1, minWidth: '160px', border: '1px solid #30363d' }}>
                <h4 style={{ margin: '0 0 10px 0', color: '#8b949e' }}>Total Budget</h4>
@@ -673,8 +680,9 @@ const ClientPanel = () => {
             </div>
           </div>
         </div>
-      )}) : <p>No projects found yet. Submit your project brief below to initialize your project.</p>}
+      )}) : <p>No projects found yet.</p>}
 
+      {(projects.length === 0 || projects.some((p) => String(p.associatedClient?._id || p.associatedClient) === String(resolvedClientId))) && (
       <div style={{ marginTop: '24px', padding: '20px', border: '1px solid #30363d', borderRadius: '8px', backgroundColor: '#161b22' }}>
         <h3>Project Brief & Requirements</h3>
         <p style={{ color: '#8b949e', marginBottom: '15px' }}>Update your project scope, target budget, or deadline anytime for our engineering team.</p>
@@ -728,13 +736,17 @@ const ClientPanel = () => {
           </div>
         </form>
       </div>
+      )}
     </div>
   );
 
   const renderBilling = () => {
     const totalPaid = bills.reduce((acc, bill) => acc + (bill.paidAmount || 0), 0);
     const totalBilled = bills.reduce((acc, bill) => acc + (bill.amount || 0), 0);
-    const totalBudgetNum = Number(data.clientData.totalBudget) || 0;
+    const totalBudgetNum =
+      projects.length > 0
+        ? projects.reduce((acc, p) => acc + (Number(p.totalBudget) || 0), 0)
+        : Number(data.clientData.totalBudget) || 0;
     const remainingBudget = Math.max(totalBudgetNum - totalPaid, 0);
 
     return (
@@ -770,7 +782,7 @@ const ClientPanel = () => {
             return (
               <div key={bill._id} className={`bill-card ${status.toLowerCase()}`}>
                 <div className="bill-header">
-                  <h3>{data.clientData.project}</h3>
+                  <h3>{bill.project?.projectName || data.clientData.project || 'Project Invoice'}</h3>
                   <span>{bill._id}</span>
                 </div>
                 <div className="bill-details">
@@ -810,7 +822,7 @@ const ClientPanel = () => {
         <p><strong>Client Name:</strong> {data.clientData.name}</p>
         <p><strong>Contact Person:</strong> {data.clientData.contactPerson}</p>
         <p><strong>Email:</strong> {data.clientData.email}</p>
-        <p><strong>Project:</strong> {data.clientData.project}</p>
+        <p><strong>Assigned Project(s):</strong> {projects.length > 0 ? projects.map((p) => p.projectName).join(', ') : (data.clientData.project || 'N/A')}</p>
       </div>
       <div className="password-section">
         <h3>Change Password</h3>

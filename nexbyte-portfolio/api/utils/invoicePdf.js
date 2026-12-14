@@ -223,17 +223,26 @@ function buildFallbackInvoicePdfBuffer({ bill = {}, client = {}, projectName = '
     client?.project ||
     'Nexbyte Core Project';
 
+  const rawStatus = String(bill.status || 'Unpaid').trim();
+  const isExplicitUnpaid = rawStatus.toLowerCase() === 'unpaid';
+
   const totalAmount = Number(bill.amount || 0);
-  const totalPaid = Number(bill.paidAmount || 0);
-  const currentPaid =
-    bill.currentPaid !== undefined && bill.currentPaid !== null
+  const totalPaid = isExplicitUnpaid ? 0 : Number(bill.paidAmount || 0);
+  const currentPaid = isExplicitUnpaid
+    ? 0
+    : bill.currentPaid !== undefined && bill.currentPaid !== null
       ? Number(bill.currentPaid || 0)
       : totalPaid;
   const remainingAmount = Math.max(totalAmount - totalPaid, 0);
 
   const issueDate = formatDisplayDate(bill.billDate || new Date());
   const dueDate = formatDisplayDate(bill.dueDate);
-  const statusText = String(bill.status || 'Unpaid').trim();
+  let statusText = rawStatus;
+  if (!isExplicitUnpaid && totalAmount > 0 && remainingAmount <= 0) {
+    statusText = 'Paid';
+  } else if (totalPaid > 0 && remainingAmount > 0 && isExplicitUnpaid) {
+    statusText = 'Partially Paid';
+  }
   const statusLower = statusText.toLowerCase();
 
   let statusFill = '0.996 0.949 0.949';
@@ -405,6 +414,38 @@ function buildFallbackInvoicePdfBuffer({ bill = {}, client = {}, projectName = '
   drawRightMoney(contentRight, summaryTop - 86, remainingAmount, { font: 'F2', size: 11.5, color: statusTextRgb });
 
   let footerY = summaryTop - 122;
+
+  const paymentHistory = Array.isArray(bill.paymentHistory)
+    ? bill.paymentHistory
+    : Array.isArray(bill.payments)
+      ? bill.payments
+      : [];
+  const futurePayments = Array.isArray(bill.futurePayments)
+    ? bill.futurePayments
+    : Array.isArray(bill.upcomingPayments)
+      ? bill.upcomingPayments
+      : [];
+
+  const renderScheduleBox = (title, entries, accentColor) => {
+    if (!entries || entries.length === 0) return;
+    const rows = entries.slice(0, 4);
+    const boxH = 28 + rows.length * 16;
+    const boxBottom = footerY - boxH;
+    ops.push(roundedRectOps(marginX, boxBottom, contentRight - marginX, boxH, 8, { fillRgb: '0.973 0.980 0.988', strokeRgb: '0.886 0.910 0.941', lineWidth: 0.75 }));
+    drawText(marginX + 12, boxBottom + boxH - 16, title, { font: 'F2', size: 8, color: '0.278 0.333 0.412' });
+    rows.forEach((entry, idx) => {
+      const y = boxBottom + boxH - 32 - idx * 16;
+      const dateStr = entry.date || entry.dueDate ? formatDisplayDate(entry.date || entry.dueDate) : '';
+      const label = [entry.label || entry.description || `Payment ${idx + 1}`, dateStr].filter(Boolean).join(' - ');
+      drawText(marginX + 12, y, label.slice(0, 58), { size: 8.5, color: '0.200 0.255 0.333' });
+      drawRightMoney(contentRight - 12, y, Number(entry.amount || 0), { font: 'F2', size: 8.5, color: accentColor });
+    });
+    footerY = boxBottom - 16;
+  };
+
+  renderScheduleBox('PAYMENT HISTORY', paymentHistory, '0.020 0.588 0.412');
+  renderScheduleBox('FUTURE / UPCOMING PAYMENTS', futurePayments, '0.200 0.255 0.333');
+
   if (bill.otherDetails) {
     const noteLines = wrapLines(bill.otherDetails, 74).slice(0, 3);
     const boxH = 26 + noteLines.length * 13;
