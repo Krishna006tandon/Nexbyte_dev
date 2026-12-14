@@ -83,6 +83,20 @@ const BillSchema = new mongoose.Schema({
   otherDetails: {
     type: String,
   },
+  paymentHistory: [
+    {
+      label: { type: String },
+      date: { type: Date },
+      amount: { type: Number },
+    },
+  ],
+  futurePayments: [
+    {
+      label: { type: String },
+      dueDate: { type: Date },
+      amount: { type: Number },
+    },
+  ],
   invoiceFile: {
     type: String, // URL to the uploaded invoice file in Vercel Blob
   },

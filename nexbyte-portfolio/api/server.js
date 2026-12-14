@@ -3874,7 +3874,7 @@ app.get('/api/bills', auth, admin, async (req, res) => {
 // @desc    Update a bill
 // @access  Private (admin)
 app.put('/api/bills/:billId', auth, admin, async (req, res) => {
-  const { status, paidAmount, currentPaid, deferEmail } = req.body;
+  const { status, paidAmount, currentPaid, deferEmail, paymentHistory, futurePayments } = req.body;
 
   try {
     const bill = await Bill.findById(req.params.billId);
@@ -3904,10 +3904,30 @@ app.put('/api/bills/:billId', auth, admin, async (req, res) => {
             : 0;
     }
 
+    if (Array.isArray(paymentHistory)) {
+      bill.paymentHistory = paymentHistory.map((p) => ({
+        label: String(p?.label || p?.description || '').trim(),
+        ...(p?.date ? { date: p.date } : {}),
+        amount: Number(p?.amount || 0),
+      }));
+    }
+    if (Array.isArray(futurePayments)) {
+      bill.futurePayments = futurePayments.map((p) => ({
+        label: String(p?.label || p?.description || '').trim(),
+        ...(p?.dueDate ? { dueDate: p.dueDate } : {}),
+        amount: Number(p?.amount || 0),
+      }));
+    }
+
     await bill.save();
 
     const shouldDeferEmail = deferEmail === true || deferEmail === 'true';
-    if (!shouldDeferEmail && (bill.status === 'Paid' || Number(bill.currentPaid || 0) > 0)) {
+    const isScheduleOnlyEdit =
+      (paymentHistory !== undefined || futurePayments !== undefined) &&
+      status === undefined &&
+      paidAmount === undefined &&
+      currentPaid === undefined;
+    if (!shouldDeferEmail && !isScheduleOnlyEdit && (bill.status === 'Paid' || Number(bill.currentPaid || 0) > 0)) {
       const clientData = await Client.findById(bill.client).select('clientName contactPerson email alternateEmail projectName billingAddress');
       if (clientData?.email) {
         const projectName = await resolveBillProjectName(bill, clientData);
