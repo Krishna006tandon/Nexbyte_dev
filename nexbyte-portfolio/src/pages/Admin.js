@@ -88,6 +88,7 @@ const Admin = () => {
   const [schedulePaymentHistory, setSchedulePaymentHistory] = useState([]);
   const [scheduleFuturePayments, setScheduleFuturePayments] = useState([]);
   const [savingBillSchedule, setSavingBillSchedule] = useState(false);
+  const [regeneratingBillId, setRegeneratingBillId] = useState(null);
   const [showProjectTaskManagement, setShowProjectTaskManagement] = useState(false);
   const [selectedProjectForTasks, setSelectedProjectForTasks] = useState(null);
   const [paymentReminderSendingTo, setPaymentReminderSendingTo] = useState(null);
@@ -2357,6 +2358,51 @@ const Admin = () => {
     }
   };
 
+  const handleRegenerateBillPdf = async (bill) => {
+    if (!bill.client) {
+      alert('Client data is not available for this bill.');
+      return;
+    }
+    const { clientData, projectName } = resolveBillContext(bill);
+    if (!clientData) {
+      alert('Full client data not found for this bill.');
+      return;
+    }
+    try {
+      setRegeneratingBillId(bill._id);
+      const pdfBlob = await buildBillPdfBlob({
+        bill,
+        clientData,
+        projectName,
+        items: bill.items,
+      });
+      if (!pdfBlob) {
+        throw new Error('Could not generate PDF in browser.');
+      }
+      const formData = new FormData();
+      formData.append('invoiceFile', pdfBlob, `invoice_${bill._id}_${Date.now()}.pdf`);
+      const res = await fetch(`/api/bills/${bill._id}/upload`, {
+        method: 'POST',
+        headers: {
+          'x-auth-token': localStorage.getItem('token'),
+        },
+        body: formData,
+      });
+      const updated = await res.json();
+      if (!res.ok) {
+        throw new Error(updated.message || 'Failed to save regenerated invoice');
+      }
+      setBills((prev) =>
+        prev.map((b) => (b._id === bill._id ? { ...b, invoiceFile: updated.invoiceFile } : b))
+      );
+      alert('Invoice regenerated and saved with new template (No email sent).');
+    } catch (err) {
+      alert(err.message || 'Failed to regenerate invoice PDF');
+    } finally {
+      setRegeneratingBillId(null);
+    }
+  };
+
   const handleApprovePayment = async (billId, paymentId) => {
     const token = localStorage.getItem('token');
     try {
@@ -3954,6 +4000,14 @@ const Admin = () => {
                                       <button onClick={() => handlePaymentNotDone(bill._id)} className="btn btn-danger">Mark Unpaid</button>
                                     )}
                                     <button onClick={() => handleDownloadBill(bill)} className="btn btn-info">Download</button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRegenerateBillPdf(bill)}
+                                      className="btn btn-primary"
+                                      disabled={regeneratingBillId === bill._id}
+                                    >
+                                      {regeneratingBillId === bill._id ? 'Regenerating...' : 'Regenerate PDF (No Mail)'}
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() => {

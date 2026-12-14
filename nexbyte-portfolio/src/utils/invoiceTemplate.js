@@ -64,16 +64,58 @@ export function buildCenteredBrandCrestInvoiceHtml({ bill = {}, client = {}, pro
     client?.project ||
     'Nexbyte Core Project';
 
+  const rawStatus = String(bill.status || 'Unpaid').trim();
+  const isExplicitUnpaid = rawStatus.toLowerCase() === 'unpaid';
+
   const totalAmount = Number(bill.amount || 0);
-  const totalPaid = Number(bill.paidAmount || 0);
-  const currentPaid =
-    bill.currentPaid !== undefined && bill.currentPaid !== null
+  const totalPaid = isExplicitUnpaid ? 0 : Number(bill.paidAmount || 0);
+  const currentPaid = isExplicitUnpaid
+    ? 0
+    : bill.currentPaid !== undefined && bill.currentPaid !== null
       ? Number(bill.currentPaid || 0)
       : totalPaid;
   const remainingAmount = Math.max(totalAmount - totalPaid, 0);
 
-  const statusText = bill.status || 'Unpaid';
+  let statusText = rawStatus;
+  if (!isExplicitUnpaid && totalAmount > 0 && remainingAmount <= 0) {
+    statusText = 'Paid';
+  } else if (totalPaid > 0 && remainingAmount > 0 && isExplicitUnpaid) {
+    statusText = 'Partially Paid';
+  }
   const st = getStatusStyle(statusText);
+
+  const paymentHistory = Array.isArray(bill.paymentHistory)
+    ? bill.paymentHistory
+    : Array.isArray(bill.payments)
+      ? bill.payments
+      : [];
+  const futurePayments = Array.isArray(bill.futurePayments)
+    ? bill.futurePayments
+    : Array.isArray(bill.upcomingPayments)
+      ? bill.upcomingPayments
+      : [];
+
+  const renderScheduleHtml = (title, entries, accentColor) => {
+    if (!entries || entries.length === 0) return '';
+    const rows = entries
+      .map((entry, idx) => {
+        const d = entry.date || entry.dueDate ? formatDisplayDate(entry.date || entry.dueDate) : '';
+        const label = [entry.label || entry.description || `Payment ${idx + 1}`, d].filter(Boolean).join(' • ');
+        return `
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 4px 0; border-top: ${idx > 0 ? '1px solid #e2e8f0' : 'none'};">
+            <span style="color: #334155;">${escapeHtml(label)}</span>
+            <strong style="color: ${accentColor}; font-variant-numeric: tabular-nums;">${formatINR(entry.amount || 0)}</strong>
+          </div>
+        `;
+      })
+      .join('');
+    return `
+      <div style="margin-top: 16px; padding: 12px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+        <div style="font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #475569; margin-bottom: 6px;">${title}</div>
+        ${rows}
+      </div>
+    `;
+  };
 
   const lineItems =
     Array.isArray(items) && items.length > 0
@@ -149,6 +191,16 @@ export function buildCenteredBrandCrestInvoiceHtml({ bill = {}, client = {}, pro
             ${escapeHtml(st.label)}
           </span>
         </div>
+        <div style="margin-top: 10px; font-size: 11.5px; color: #475569; line-height: 1.55;">
+          <div>
+            <strong>Trade Name:</strong> Nexbyte Core &nbsp;•&nbsp;
+            <strong>Proprietor:</strong> Krishna Ashutosh Tandon &nbsp;•&nbsp;
+            <strong>PAN:</strong> CGXPT4349G
+          </div>
+          <div style="margin-top: 2px; font-size: 11px; color: #64748b;">
+            <strong>Address:</strong> ${escapeHtml(process.env.REACT_APP_VENDOR_ADDRESS || 'Near Old Power House, P.H. Nagar, Raghuveer Ward, Bagad Khidki Road, Chandrapur, Maharashtra - 442401')}
+          </div>
+        </div>
       </div>
 
       <!-- Billed To & Logistics Split -->
@@ -210,6 +262,9 @@ export function buildCenteredBrandCrestInvoiceHtml({ bill = {}, client = {}, pro
           </div>
         </div>
       </div>
+
+      ${renderScheduleHtml('Payment History', paymentHistory, '#059669')}
+      ${renderScheduleHtml('Future / Upcoming Payments', futurePayments, '#334155')}
 
       ${bill.otherDetails ? `
         <div style="margin-top: 26px; padding: 14px 18px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; text-align: center;">

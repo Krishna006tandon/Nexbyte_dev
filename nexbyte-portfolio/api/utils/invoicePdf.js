@@ -341,23 +341,39 @@ function buildFallbackInvoicePdfBuffer({ bill = {}, client = {}, projectName = '
   ops.push(roundedRectOps(pillX, 667, badgeW, 17, 8.5, { fillRgb: statusFill, strokeRgb: statusStroke, lineWidth: 0.75 }));
   drawText(pillX + 10, 672.5, badgeLabel, { font: 'F2', size: 8, color: statusTextRgb });
 
-  drawLine(marginX, 648, contentRight, 648, 0.75, '0.886 0.910 0.941');
+  const vendorLine = 'Trade Name: Nexbyte Core | Proprietor: Krishna Ashutosh Tandon | PAN: CGXPT4349G';
+  const vendorW = estimateTextWidth(vendorLine, 7.5, false);
+  drawText(Math.max(marginX, (pageWidth - vendorW) / 2), 655, vendorLine, {
+    size: 7.5,
+    color: '0.278 0.333 0.412',
+  });
+
+  const vendorAddress =
+    process.env.VENDOR_ADDRESS ||
+    'Address: Near Old Power House, P.H. Nagar, Raghuveer Ward, Bagad Khidki Road, Chandrapur, Maharashtra - 442401';
+  const vendorAddrW = estimateTextWidth(vendorAddress, 7.2, false);
+  drawText(Math.max(marginX, (pageWidth - vendorAddrW) / 2), 643, vendorAddress, {
+    size: 7.2,
+    color: '0.392 0.455 0.545',
+  });
+
+  drawLine(marginX, 633, contentRight, 633, 0.75, '0.886 0.910 0.941');
 
   // Billed To & Project Logistics Split
-  drawText(marginX, 626, 'BILLED TO', { font: 'F2', size: 7.5, color: '0.392 0.455 0.545' });
-  drawText(marginX, 608, client?.clientName || client?.name || 'N/A', { font: 'F2', size: 11, color: '0.059 0.090 0.165' });
+  drawText(marginX, 619, 'BILLED TO', { font: 'F2', size: 7.5, color: '0.392 0.455 0.545' });
+  drawText(marginX, 601, client?.clientName || client?.name || 'N/A', { font: 'F2', size: 11, color: '0.059 0.090 0.165' });
   const contactLine = [client?.contactPerson, client?.email].filter(Boolean).join(' - ');
   if (contactLine) {
-    drawText(marginX, 591, contactLine, { size: 9.5, color: '0.200 0.255 0.333' });
+    drawText(marginX, 585, contactLine, { size: 9.5, color: '0.200 0.255 0.333' });
   }
   if (client?.billingAddress) {
-    drawText(marginX, 576, client.billingAddress, { size: 8.5, color: '0.392 0.455 0.545' });
+    drawText(marginX, 570, client.billingAddress, { size: 8.5, color: '0.392 0.455 0.545' });
   }
 
-  drawRightText(contentRight, 626, 'PROJECT & LOGISTICS', { font: 'F2', size: 7.5, color: '0.392 0.455 0.545' });
-  drawRightText(contentRight, 608, resolvedProject, { font: 'F2', size: 10, color: '0.059 0.090 0.165' });
-  drawRightText(contentRight, 591, `Issued: ${issueDate}`, { size: 9.5, color: '0.200 0.255 0.333' });
-  drawRightText(contentRight, 575, `Due Date: ${dueDate}`, { size: 9.5, color: '0.200 0.255 0.333' });
+  drawRightText(contentRight, 619, 'PROJECT & LOGISTICS', { font: 'F2', size: 7.5, color: '0.392 0.455 0.545' });
+  drawRightText(contentRight, 601, resolvedProject, { font: 'F2', size: 10, color: '0.059 0.090 0.165' });
+  drawRightText(contentRight, 585, `Issued: ${issueDate}`, { size: 9.5, color: '0.200 0.255 0.333' });
+  drawRightText(contentRight, 570, `Due Date: ${dueDate}`, { size: 9.5, color: '0.200 0.255 0.333' });
 
   drawLine(marginX, 554, contentRight, 554, 0.75, '0.886 0.910 0.941');
 
