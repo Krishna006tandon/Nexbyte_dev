@@ -6210,8 +6210,8 @@ app.get('/api/intern/group-meetings', verifyIntern, async (req, res) => {
   }
 });
 
-// Helper: send Google Meet invitation email with full meeting details to a client
-async function sendClientMeetingEmail({ meeting, clientDoc, projectDoc }) {
+// Helper: send Google Meet invitation or reminder email with full meeting details to a client
+async function sendClientMeetingEmail({ meeting, clientDoc, projectDoc, isReminder = false, customNote = '' }) {
   const recipientEmails = [clientDoc?.email, clientDoc?.alternateEmail]
     .map((e) => String(e || '').trim())
     .filter((e, idx, arr) => e && arr.indexOf(e) === idx);
@@ -6236,22 +6236,36 @@ async function sendClientMeetingEmail({ meeting, clientDoc, projectDoc }) {
 
   const projectName = projectDoc?.projectName || clientDoc?.projectName || 'General Discussion';
   const greeting = clientDoc?.contactPerson || clientDoc?.clientName || 'Client';
+  const safeCustomNote = String(customNote || '').trim();
 
   return sendMailSafe(
     {
       from: getFromAddress('NexByte'),
       to: recipientEmails[0],
       ...(recipientEmails.length > 1 ? { cc: recipientEmails.slice(1).join(', ') } : {}),
-      subject: `Google Meet Scheduled: ${meeting.title} (${formattedDate})`,
+      subject: isReminder
+        ? `Reminder: Google Meet - ${meeting.title} (${formattedDate}, ${formattedTime} IST)`
+        : `Google Meet Scheduled: ${meeting.title} (${formattedDate})`,
       html: `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #1f2023; max-width: 620px; margin: 0 auto; border: 1px solid #e2e5ea; border-radius: 10px; overflow: hidden; background: #ffffff;">
           <div style="background: #1f2023; color: #ffffff; padding: 20px 24px;">
-            <div style="font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: #d1d5db;">NexByte Core • Client Meeting Invite</div>
+            <div style="font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: #d1d5db;">
+              ${isReminder ? 'NexByte Core • Meeting Reminder' : 'NexByte Core • Client Meeting Invite'}
+            </div>
             <h2 style="margin: 6px 0 0; font-size: 20px; font-weight: 700;">${meeting.title}</h2>
           </div>
           <div style="padding: 24px; line-height: 1.6;">
             <p style="margin-top: 0;">Hi <strong>${greeting}</strong>,</p>
-            <p>Your Google Meet session with the NexByte Core team has been scheduled. Here are the complete meeting details:</p>
+            <p>${
+              isReminder
+                ? 'This is a friendly reminder for your upcoming Google Meet session with the NexByte Core team. Here are the complete meeting details:'
+                : 'Your Google Meet session with the NexByte Core team has been scheduled. Here are the complete meeting details:'
+            }</p>
+            ${
+              safeCustomNote
+                ? `<div style="margin: 12px 0; padding: 12px 14px; background: #fffbeb; border-left: 4px solid #d97706; border-radius: 4px; color: #78350f;"><strong>Note:</strong> ${safeCustomNote}</div>`
+                : ''
+            }
             <table style="width: 100%; border-collapse: collapse; margin: 16px 0; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
               <tr>
                 <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; color: #64748b; width: 34%;"><strong>Client</strong></td>
@@ -6293,8 +6307,58 @@ async function sendClientMeetingEmail({ meeting, clientDoc, projectDoc }) {
         </div>
       `,
     },
-    'client-meeting-scheduled'
+    isReminder ? 'client-meeting-reminder' : 'client-meeting-scheduled'
   );
+}
+
+async function dispatchClientMeetingEmail(meetingId, { isReminder = false, customNote = '' } = {}) {
+  const meeting = await ClientMeeting.findById(meetingId);
+  if (!meeting) {
+    return { status: 404, body: { message: 'Client meeting not found' } };
+  }
+
+  const [clientDoc, projectDoc] = await Promise.all([
+    Client.findById(meeting.client).select('clientName contactPerson email alternateEmail projectName'),
+    meeting.project ? Project.findById(meeting.project).select('projectName') : Promise.resolve(null),
+  ]);
+
+  if (!clientDoc) {
+    return { status: 404, body: { message: 'Client not found' } };
+  }
+
+  const mailResult = await sendClientMeetingEmail({
+    meeting,
+    clientDoc,
+    projectDoc,
+    isReminder,
+    customNote,
+  });
+
+  if (!mailResult.success) {
+    return {
+      status: 500,
+      body: { message: mailResult.error || 'Failed to send meeting email' },
+    };
+  }
+
+  meeting.emailSent = true;
+  if (isReminder) {
+    meeting.reminderCount = Number(meeting.reminderCount || 0) + 1;
+    meeting.lastReminderSentAt = new Date();
+  }
+  await meeting.save();
+
+  return {
+    status: 200,
+    body: {
+      message: isReminder
+        ? `Meeting reminder email sent to ${clientDoc.email}`
+        : `Google Meet invite resent to ${clientDoc.email}`,
+      emailSent: true,
+      reminderCount: meeting.reminderCount || 0,
+      lastReminderSentAt: meeting.lastReminderSentAt || null,
+    },
+  };
 }
 
 // Get all client meetings (admin)
@@ -6390,34 +6454,25 @@ app.post('/api/client-meetings', auth, admin, async (req, res) => {
 // Resend client meeting Google Meet email (admin)
 app.post('/api/client-meetings/:id/resend', auth, admin, async (req, res) => {
   try {
-    const meeting = await ClientMeeting.findById(req.params.id);
-    if (!meeting) {
-      return res.status(404).json({ message: 'Client meeting not found' });
-    }
-
-    const [clientDoc, projectDoc] = await Promise.all([
-      Client.findById(meeting.client).select('clientName contactPerson email alternateEmail projectName'),
-      meeting.project ? Project.findById(meeting.project).select('projectName') : Promise.resolve(null),
-    ]);
-
-    if (!clientDoc) {
-      return res.status(404).json({ message: 'Client not found' });
-    }
-
-    const mailResult = await sendClientMeetingEmail({ meeting, clientDoc, projectDoc });
-    if (!mailResult.success) {
-      return res.status(500).json({ message: mailResult.error || 'Failed to send meeting email' });
-    }
-
-    meeting.emailSent = true;
-    await meeting.save();
-
-    res.json({
-      message: `Google Meet invite resent to ${clientDoc.email}`,
-      emailSent: true,
-    });
+    const result = await dispatchClientMeetingEmail(req.params.id, { isReminder: false });
+    res.status(result.status).json(result.body);
   } catch (err) {
     console.error('Error resending client meeting email:', err.message);
+    res.status(500).json({ message: 'Server Error' });
+  }
+});
+
+// Send reminder email with Google Meet link & details to client (admin)
+app.post('/api/client-meetings/:id/send-reminder', auth, admin, async (req, res) => {
+  try {
+    const customNote = String(req.body?.note || '').trim();
+    const result = await dispatchClientMeetingEmail(req.params.id, {
+      isReminder: true,
+      customNote,
+    });
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    console.error('Error sending client meeting reminder email:', err.message);
     res.status(500).json({ message: 'Server Error' });
   }
 });

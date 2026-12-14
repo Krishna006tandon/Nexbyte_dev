@@ -45,6 +45,7 @@ const Admin = () => {
   const [groupMeetings, setGroupMeetings] = useState([]);
   const [clientMeetings, setClientMeetings] = useState([]);
   const [resendingClientMeetId, setResendingClientMeetId] = useState(null);
+  const [sendingReminderMeetId, setSendingReminderMeetId] = useState(null);
   const [sendingBillEmailFor, setSendingBillEmailFor] = useState(null);
   const [customMemberTasks, setCustomMemberTasks] = useState([]);
   const [updatingCustomTaskId, setUpdatingCustomTaskId] = useState(null);
@@ -2082,6 +2083,49 @@ const Admin = () => {
     }
   };
 
+  const handleSendClientMeetingReminder = async (meetingId) => {
+    const note = window.prompt(
+      'Optional reminder note for client (leave blank for standard reminder, or Cancel to abort):',
+      ''
+    );
+    if (note === null) return;
+    const token = localStorage.getItem('token');
+    setSuccessMessage('');
+    setErrorMessage('');
+    try {
+      setSendingReminderMeetId(meetingId);
+      const res = await fetch(`/api/client-meetings/${meetingId}/send-reminder`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-token': token,
+        },
+        body: JSON.stringify({ note: note.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to send meeting reminder email');
+      }
+      setClientMeetings((prev) =>
+        prev.map((m) =>
+          m._id === meetingId
+            ? {
+                ...m,
+                emailSent: true,
+                reminderCount: data.reminderCount ?? Number(m.reminderCount || 0) + 1,
+                lastReminderSentAt: data.lastReminderSentAt || new Date().toISOString(),
+              }
+            : m
+        )
+      );
+      setSuccessMessage(data.message || 'Meeting reminder email sent to client.');
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to send meeting reminder email');
+    } finally {
+      setSendingReminderMeetId(null);
+    }
+  };
+
   const handleDeleteClientMeeting = async (meetingId) => {
     if (!window.confirm('Delete this scheduled client meeting?')) return;
     const token = localStorage.getItem('token');
@@ -4103,6 +4147,14 @@ const Admin = () => {
                         </a>
                         <button
                           type="button"
+                          className="btn btn-warning"
+                          disabled={sendingReminderMeetId === meeting._id}
+                          onClick={() => handleSendClientMeetingReminder(meeting._id)}
+                        >
+                          {sendingReminderMeetId === meeting._id ? 'Sending Reminder...' : 'Send Reminder Email'}
+                        </button>
+                        <button
+                          type="button"
                           className="btn btn-secondary"
                           disabled={resendingClientMeetId === meeting._id}
                           onClick={() => handleResendClientMeeting(meeting._id)}
@@ -4119,6 +4171,9 @@ const Admin = () => {
                       </div>
                       <p className="resource-tags" style={{ marginTop: '8px' }}>
                         Email Status: {meeting.emailSent ? 'Shared with client ✓' : 'Not sent'}
+                        {Number(meeting.reminderCount || 0) > 0
+                          ? ` • Reminders Sent: ${meeting.reminderCount}`
+                          : ''}
                       </p>
                     </div>
                   ))

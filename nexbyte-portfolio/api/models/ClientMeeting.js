@@ -23,6 +23,8 @@ const ClientMeetingSchema = new mongoose.Schema(
       default: 'scheduled',
     },
     emailSent: { type: Boolean, default: false },
+    reminderCount: { type: Number, default: 0 },
+    lastReminderSentAt: { type: Date },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
