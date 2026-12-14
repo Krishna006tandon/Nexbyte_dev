@@ -4124,7 +4124,7 @@ const Admin = () => {
                                           onClick={async () => {
                                             try {
                                               setSavingBillSchedule(true);
-                                              const res = await fetch(`${API_BASE_URL}/api/bills/${bill._id}`, {
+                                              const res = await fetch(`/api/bills/${bill._id}`, {
                                                 method: 'PUT',
                                                 headers: {
                                                   'Content-Type': 'application/json',
@@ -4148,8 +4148,9 @@ const Admin = () => {
                                                 }),
                                               });
                                               if (!res.ok) throw new Error('Failed to save');
+                                              const updatedBill = await res.json();
+                                              setBills((prev) => prev.map((b) => (b._id === bill._id ? updatedBill : b)));
                                               setEditingScheduleBillId(null);
-                                              if (typeof fetchBills === 'function') fetchBills();
                                             } catch (err) {
                                               alert(err.message || 'Failed to save payment schedule');
                                             } finally {
