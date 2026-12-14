@@ -84,6 +84,10 @@ const Admin = () => {
   const [internReport, setInternReport] = useState(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [expandedBill, setExpandedBill] = useState(null);
+  const [editingScheduleBillId, setEditingScheduleBillId] = useState(null);
+  const [schedulePaymentHistory, setSchedulePaymentHistory] = useState([]);
+  const [scheduleFuturePayments, setScheduleFuturePayments] = useState([]);
+  const [savingBillSchedule, setSavingBillSchedule] = useState(false);
   const [showProjectTaskManagement, setShowProjectTaskManagement] = useState(false);
   const [selectedProjectForTasks, setSelectedProjectForTasks] = useState(null);
   const [paymentReminderSendingTo, setPaymentReminderSendingTo] = useState(null);
@@ -3952,6 +3956,37 @@ const Admin = () => {
                                     <button onClick={() => handleDownloadBill(bill)} className="btn btn-info">Download</button>
                                     <button
                                       type="button"
+                                      onClick={() => {
+                                        if (editingScheduleBillId === bill._id) {
+                                          setEditingScheduleBillId(null);
+                                        } else {
+                                          setEditingScheduleBillId(bill._id);
+                                          setSchedulePaymentHistory(
+                                            Array.isArray(bill.paymentHistory)
+                                              ? bill.paymentHistory.map((p) => ({
+                                                  label: p.label || '',
+                                                  date: p.date ? new Date(p.date).toISOString().slice(0, 10) : '',
+                                                  amount: p.amount ?? '',
+                                                }))
+                                              : []
+                                          );
+                                          setScheduleFuturePayments(
+                                            Array.isArray(bill.futurePayments)
+                                              ? bill.futurePayments.map((p) => ({
+                                                  label: p.label || '',
+                                                  dueDate: p.dueDate ? new Date(p.dueDate).toISOString().slice(0, 10) : '',
+                                                  amount: p.amount ?? '',
+                                                }))
+                                              : []
+                                          );
+                                        }
+                                      }}
+                                      className="btn btn-warning"
+                                    >
+                                      {editingScheduleBillId === bill._id ? 'Close Edit' : 'Edit History / Future'}
+                                    </button>
+                                    <button
+                                      type="button"
                                       onClick={() => handleSendBillEmail(bill)}
                                       className="btn btn-secondary"
                                       disabled={sendingBillEmailFor === bill._id}
@@ -3965,6 +4000,177 @@ const Admin = () => {
                                   </div>
                                 </td>
                               </tr>
+                              {editingScheduleBillId === bill._id && (
+                                <tr>
+                                  <td colSpan="5" style={{ background: '#f8fafc', padding: '14px' }}>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                      <div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                          <strong>Payment History (Optional)</strong>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-secondary"
+                                            onClick={() => setSchedulePaymentHistory([...schedulePaymentHistory, { label: '', date: '', amount: '' }])}
+                                          >
+                                            + Add Paid
+                                          </button>
+                                        </div>
+                                        {schedulePaymentHistory.map((item, idx) => (
+                                          <div key={idx} style={{ display: 'flex', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                                            <input
+                                              type="text"
+                                              placeholder="Label (e.g. 1st Payment)"
+                                              value={item.label}
+                                              onChange={(e) => {
+                                                const next = [...schedulePaymentHistory];
+                                                next[idx] = { ...next[idx], label: e.target.value };
+                                                setSchedulePaymentHistory(next);
+                                              }}
+                                              style={{ flex: 2, minWidth: '160px', padding: '4px 8px' }}
+                                            />
+                                            <input
+                                              type="date"
+                                              value={item.date}
+                                              onChange={(e) => {
+                                                const next = [...schedulePaymentHistory];
+                                                next[idx] = { ...next[idx], date: e.target.value };
+                                                setSchedulePaymentHistory(next);
+                                              }}
+                                              style={{ padding: '4px 8px' }}
+                                            />
+                                            <input
+                                              type="number"
+                                              placeholder="Amount"
+                                              value={item.amount}
+                                              onChange={(e) => {
+                                                const next = [...schedulePaymentHistory];
+                                                next[idx] = { ...next[idx], amount: e.target.value };
+                                                setSchedulePaymentHistory(next);
+                                              }}
+                                              style={{ width: '110px', padding: '4px 8px' }}
+                                            />
+                                            <button
+                                              type="button"
+                                              className="btn btn-sm btn-danger"
+                                              onClick={() => setSchedulePaymentHistory(schedulePaymentHistory.filter((_, i) => i !== idx))}
+                                            >
+                                              Remove
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
+
+                                      <div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                          <strong>Future / Upcoming Payments (Optional)</strong>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-secondary"
+                                            onClick={() => setScheduleFuturePayments([...scheduleFuturePayments, { label: '', dueDate: '', amount: '' }])}
+                                          >
+                                            + Add Future
+                                          </button>
+                                        </div>
+                                        {scheduleFuturePayments.map((item, idx) => (
+                                          <div key={idx} style={{ display: 'flex', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                                            <input
+                                              type="text"
+                                              placeholder="Label (e.g. 3rd Payment)"
+                                              value={item.label}
+                                              onChange={(e) => {
+                                                const next = [...scheduleFuturePayments];
+                                                next[idx] = { ...next[idx], label: e.target.value };
+                                                setScheduleFuturePayments(next);
+                                              }}
+                                              style={{ flex: 2, minWidth: '160px', padding: '4px 8px' }}
+                                            />
+                                            <input
+                                              type="date"
+                                              value={item.dueDate}
+                                              onChange={(e) => {
+                                                const next = [...scheduleFuturePayments];
+                                                next[idx] = { ...next[idx], dueDate: e.target.value };
+                                                setScheduleFuturePayments(next);
+                                              }}
+                                              style={{ padding: '4px 8px' }}
+                                            />
+                                            <input
+                                              type="number"
+                                              placeholder="Amount"
+                                              value={item.amount}
+                                              onChange={(e) => {
+                                                const next = [...scheduleFuturePayments];
+                                                next[idx] = { ...next[idx], amount: e.target.value };
+                                                setScheduleFuturePayments(next);
+                                              }}
+                                              style={{ width: '110px', padding: '4px 8px' }}
+                                            />
+                                            <button
+                                              type="button"
+                                              className="btn btn-sm btn-danger"
+                                              onClick={() => setScheduleFuturePayments(scheduleFuturePayments.filter((_, i) => i !== idx))}
+                                            >
+                                              Remove
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
+
+                                      <div style={{ display: 'flex', gap: '8px' }}>
+                                        <button
+                                          type="button"
+                                          className="btn btn-success"
+                                          disabled={savingBillSchedule}
+                                          onClick={async () => {
+                                            try {
+                                              setSavingBillSchedule(true);
+                                              const res = await fetch(`${API_BASE_URL}/api/bills/${bill._id}`, {
+                                                method: 'PUT',
+                                                headers: {
+                                                  'Content-Type': 'application/json',
+                                                  'x-auth-token': localStorage.getItem('token'),
+                                                },
+                                                body: JSON.stringify({
+                                                  paymentHistory: schedulePaymentHistory
+                                                    .filter((p) => p.label || p.amount)
+                                                    .map((p) => ({
+                                                      label: p.label,
+                                                      ...(p.date ? { date: p.date } : {}),
+                                                      amount: Number(p.amount || 0),
+                                                    })),
+                                                  futurePayments: scheduleFuturePayments
+                                                    .filter((p) => p.label || p.amount)
+                                                    .map((p) => ({
+                                                      label: p.label,
+                                                      ...(p.dueDate ? { dueDate: p.dueDate } : {}),
+                                                      amount: Number(p.amount || 0),
+                                                    })),
+                                                }),
+                                              });
+                                              if (!res.ok) throw new Error('Failed to save');
+                                              setEditingScheduleBillId(null);
+                                              if (typeof fetchBills === 'function') fetchBills();
+                                            } catch (err) {
+                                              alert(err.message || 'Failed to save payment schedule');
+                                            } finally {
+                                              setSavingBillSchedule(false);
+                                            }
+                                          }}
+                                        >
+                                          {savingBillSchedule ? 'Saving...' : 'Save (No Mail)'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary"
+                                          onClick={() => setEditingScheduleBillId(null)}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
                               {expandedBill === bill._id && bill.pendingPayments && bill.pendingPayments.length > 0 && (
                                 <tr>
                                   <td colSpan="5">
