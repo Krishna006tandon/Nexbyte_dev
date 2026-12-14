@@ -3921,6 +3921,38 @@ app.put('/api/bills/:billId', auth, admin, async (req, res) => {
 
     await bill.save();
 
+    if (
+      status === 'Paid' &&
+      Array.isArray(bill.futurePayments) &&
+      bill.futurePayments.length > 0
+    ) {
+      const [nextPayment, ...remainingFuture] = bill.futurePayments;
+      const nextAmount = Number(nextPayment?.amount || 0);
+      if (nextAmount > 0) {
+        const nextHistory = [
+          ...(Array.isArray(bill.paymentHistory) ? bill.paymentHistory : []),
+          {
+            label: bill.description || 'Paid Milestone',
+            date: new Date(),
+            amount: Number(bill.amount || 0),
+          },
+        ];
+        const nextBill = new Bill({
+          client: bill.client,
+          project: bill.project,
+          amount: nextAmount,
+          paidAmount: 0,
+          currentPaid: 0,
+          dueDate: nextPayment?.dueDate || new Date(Date.now() + 7 * 86400000),
+          status: 'Unpaid',
+          description: nextPayment?.label || 'Upcoming Milestone Payment',
+          paymentHistory: nextHistory,
+          futurePayments: remainingFuture,
+        });
+        await nextBill.save();
+      }
+    }
+
     const shouldDeferEmail = deferEmail === true || deferEmail === 'true';
     const isScheduleOnlyEdit =
       (paymentHistory !== undefined || futurePayments !== undefined) &&
@@ -4218,6 +4250,38 @@ app.put('/api/bills/:billId/approve-payment', auth, admin, async (req, res) => {
     }
 
     await bill.save();
+
+    if (
+      status === 'Paid' &&
+      Array.isArray(bill.futurePayments) &&
+      bill.futurePayments.length > 0
+    ) {
+      const [nextPayment, ...remainingFuture] = bill.futurePayments;
+      const nextAmount = Number(nextPayment?.amount || 0);
+      if (nextAmount > 0) {
+        const nextHistory = [
+          ...(Array.isArray(bill.paymentHistory) ? bill.paymentHistory : []),
+          {
+            label: bill.description || 'Paid Milestone',
+            date: new Date(),
+            amount: Number(bill.amount || 0),
+          },
+        ];
+        const nextBill = new Bill({
+          client: bill.client,
+          project: bill.project,
+          amount: nextAmount,
+          paidAmount: 0,
+          currentPaid: 0,
+          dueDate: nextPayment?.dueDate || new Date(Date.now() + 7 * 86400000),
+          status: 'Unpaid',
+          description: nextPayment?.label || 'Upcoming Milestone Payment',
+          paymentHistory: nextHistory,
+          futurePayments: remainingFuture,
+        });
+        await nextBill.save();
+      }
+    }
 
     const shouldDeferEmail = deferEmail === true || deferEmail === 'true';
     const clientData = await Client.findById(bill.client).select('clientName contactPerson email alternateEmail projectName billingAddress');
